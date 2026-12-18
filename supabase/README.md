@@ -24,7 +24,8 @@ Copy `config/env.example.json` to `config/env.json` (which is gitignored) and fi
 ```json
 {
   "SUPABASE_URL": "https://your-project-ref.supabase.co",
-  "SUPABASE_ANON_KEY": "your-supabase-anon-or-publishable-key"
+  "SUPABASE_ANON_KEY": "your-supabase-anon-or-publishable-key",
+  "GOOGLE_WEB_CLIENT_ID": "your-google-web-client-id.apps.googleusercontent.com"
 }
 ```
 

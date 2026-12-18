@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/config/app_config.dart';
+import 'package:msm_books/core/theme/app_theme.dart';
+import 'package:msm_books/core/widgets/glass_card.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
 
 class GoogleSignInCard extends ConsumerWidget {
@@ -9,133 +11,169 @@ class GoogleSignInCard extends ConsumerWidget {
     this.title = 'Creator Sign-In',
     this.subtitle =
         'Sign in with your Google account to create books, manage drafts, and publish updates.',
+    this.isDialog = false,
+    this.onClose,
   });
 
   final String title;
   final String subtitle;
+  final bool isDialog;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final actionState = ref.watch(authActionControllerProvider);
     final isConfigured = AppConfig.isSupabaseConfigured;
     final theme = Theme.of(context);
+    final palette = AppPalette.of(context);
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Card(
-          margin: const EdgeInsets.all(24),
-          child: Padding(
-            padding: const EdgeInsets.all(28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+    if (isDialog && onClose != null) {
+      ref.listen(authUserProvider, (prev, next) {
+        if (prev?.valueOrNull == null && next.valueOrNull != null) {
+          onClose!();
+        }
+      });
+    }
+
+    final cardContent = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 440),
+      child: GlassCard(
+        margin: isDialog ? EdgeInsets.zero : const EdgeInsets.all(24),
+        padding: EdgeInsets.fromLTRB(28, isDialog ? 16 : 28, 28, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isDialog && onClose != null)
+              Align(
+                alignment: Alignment.topRight,
+                child: IconButton(
+                  tooltip: 'Close',
+                  onPressed: onClose,
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 20,
+                    color: palette.mutedInk,
+                  ),
+                ),
+              ),
+            Container(
+                width: 62,
+                height: 62,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [palette.spineStart, palette.spineEnd],
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: palette.goldAccent.withValues(alpha: 0.55),
+                  ),
+                ),
+                child: Icon(
+                  Icons.auto_stories_rounded,
+                  size: 32,
+                  color: palette.goldAccent,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                title,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                subtitle,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: palette.mutedInk,
+                  height: 1.45,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              if (!isConfigured)
                 Container(
-                  width: 60,
-                  height: 60,
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(18),
+                    color: Colors.white.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.12),
+                    ),
                   ),
-                  child: Icon(
-                    Icons.auto_stories_rounded,
-                    size: 32,
-                    color: theme.colorScheme.onPrimaryContainer,
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.cloud_off_rounded,
+                        color: palette.mutedInk,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Cloud sign-in is disabled in this offline build. Offline reading remains fully available.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  title,
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  subtitle,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    height: 1.45,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 24),
-                if (!isConfigured)
+                )
+              else ...[
+                if (actionState.hasError) ...[
                   Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.cloud_off_rounded,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            'Cloud sign-in is disabled in this offline build. Offline reading remains fully available.',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                else ...[
-                  if (actionState.hasError) ...[
-                    Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.only(bottom: 16),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.errorContainer,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        _sanitizeAuthError(actionState.error),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onErrorContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                  SizedBox(
                     width: double.infinity,
-                    height: 48,
-                    child: FilledButton.icon(
-                      onPressed: actionState.isLoading
-                          ? null
-                          : () => ref
-                              .read(authActionControllerProvider.notifier)
-                              .signInWithGoogle(),
-                      icon: actionState.isLoading
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const _GoogleMarkIcon(),
-                      label: Text(
-                        actionState.isLoading
-                            ? 'Waiting for Google Sign-In...'
-                            : 'Continue with Google',
+                    margin: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _sanitizeAuthError(actionState.error),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onErrorContainer,
                       ),
                     ),
                   ),
                 ],
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: actionState.isLoading
+                        ? null
+                        : () => ref
+                            .read(authActionControllerProvider.notifier)
+                            .signInWithGoogle(),
+                    icon: actionState.isLoading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const _GoogleMarkIcon(),
+                    label: Text(
+                      actionState.isLoading
+                          ? 'Waiting for Google Sign-In...'
+                          : 'Continue with Google',
+                    ),
+                  ),
+                ),
               ],
-            ),
+            ],
           ),
         ),
-      ),
-    );
+      );
+
+    return isDialog ? cardContent : Center(child: cardContent);
   }
 
   String _sanitizeAuthError(Object? error) {
     final msg = error?.toString() ?? 'Sign-in failed.';
+    if (msg.contains('GOOGLE_WEB_CLIENT_ID')) {
+      return 'Native Google Sign-In build configuration is missing.';
+    }
     if (msg.contains('timed out')) {
       return 'Sign-in timed out. Please complete Google sign-in in the browser.';
     }
@@ -162,7 +200,7 @@ class _GoogleMarkIcon extends StatelessWidget {
       child: const Text(
         'G',
         style: TextStyle(
-          color: Color(0xFF1F5B4C),
+          color: Color(0xFF143C31),
           fontWeight: FontWeight.w800,
           fontSize: 14,
         ),

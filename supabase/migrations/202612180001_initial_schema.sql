@@ -308,4 +308,6 @@ AS $$
   RETURNING *;
 $$;
 
+REVOKE ALL ON FUNCTION public.upsert_word_meanings(JSONB) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.upsert_word_meanings(JSONB) FROM anon;
 GRANT EXECUTE ON FUNCTION public.upsert_word_meanings(JSONB) TO authenticated;

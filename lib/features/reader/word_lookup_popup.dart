@@ -6,7 +6,6 @@ import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
 import 'package:msm_books/data/models/word_meaning_model.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
-import 'package:msm_books/features/library/library_providers.dart';
 
 bool get isDesktopPlatform =>
     !kIsWeb &&
@@ -23,20 +22,23 @@ Future<bool> showWordLookupPopup({
   if (isDesktopPlatform) {
     final updated = await showDialog<bool>(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: palette.surface,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: palette.cardBorder),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: _WordLookupContent(
-            initialResult: initialResult,
-            palette: palette,
-            suggestedPhrase: suggestedPhrase,
-            isBottomSheet: false,
+      builder: (ctx) => Theme(
+        data: AppTheme.forReader(palette),
+        child: Dialog(
+          backgroundColor: palette.surface,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: palette.cardBorder),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: _WordLookupContent(
+              initialResult: initialResult,
+              palette: palette,
+              suggestedPhrase: suggestedPhrase,
+              isBottomSheet: false,
+            ),
           ),
         ),
       ),
@@ -51,16 +53,19 @@ Future<bool> showWordLookupPopup({
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
     ),
-    builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(ctx).viewInsets.bottom,
-        ),
-        child: _WordLookupContent(
-          initialResult: initialResult,
-          palette: palette,
-          suggestedPhrase: suggestedPhrase,
-          isBottomSheet: true,
+    builder: (ctx) => Theme(
+      data: AppTheme.forReader(palette),
+      child: SafeArea(
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom,
+          ),
+          child: _WordLookupContent(
+            initialResult: initialResult,
+            palette: palette,
+            suggestedPhrase: suggestedPhrase,
+            isBottomSheet: true,
+          ),
         ),
       ),
     ),
@@ -148,7 +153,6 @@ class _WordLookupContentState extends ConsumerState<_WordLookupContent> {
             word: targetWord,
             relatedWords: words,
           );
-      ref.invalidate(glossaryCountProvider);
       if (!mounted) return;
       setState(() {
         _saving = false;

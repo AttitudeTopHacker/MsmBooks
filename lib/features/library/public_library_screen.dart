@@ -2,21 +2,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/config/app_config.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
+import 'package:msm_books/core/theme/app_theme.dart';
+import 'package:msm_books/core/widgets/glass_card.dart';
 import 'package:msm_books/data/models/book_model.dart';
+import 'package:msm_books/data/remote/supabase_auth_service.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
+import 'package:msm_books/features/auth/google_sign_in_sheet.dart';
 import 'package:msm_books/features/library/library_providers.dart';
 import 'package:msm_books/features/reader/reader_screen.dart';
 
 class PublicLibraryScreen extends ConsumerWidget {
-  const PublicLibraryScreen({super.key});
+  const PublicLibraryScreen({
+    super.key,
+    this.onOpenCreatorTab,
+  });
+
+  final VoidCallback? onOpenCreatorTab;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final booksAsync = ref.watch(publishedBooksProvider);
     final query = ref.watch(librarySearchQueryProvider);
-    final syncState = ref.watch(syncStatusProvider);
     final glossaryCount = ref.watch(glossaryCountProvider).valueOrNull ?? 0;
+    final authUser = ref.watch(authUserProvider).valueOrNull;
     final theme = Theme.of(context);
+    final palette = AppPalette.of(context);
 
     ref.listen<AsyncValue<String?>>(syncStatusProvider, (prev, next) {
       if (next.hasError) {
@@ -27,175 +37,408 @@ class PublicLibraryScreen extends ConsumerWidget {
     });
 
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              AppConstants.appName,
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-            Text(
-              'Published Library • $glossaryCount offline glossary words',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Offline Glossary',
-            onPressed: () => _showOfflineGlossaryDialog(context),
-            icon: const Icon(Icons.menu_book_outlined),
-          ),
-          if (AppConfig.isSupabaseConfigured)
-            IconButton(
-              tooltip: 'Sync Published Books & Glossary',
-              onPressed: syncState.isLoading
-                  ? null
-                  : () => ref.read(syncStatusProvider.notifier).syncLibrary(),
-              icon: syncState.isLoading
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.sync_rounded),
-            ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (syncState.valueOrNull != null && !syncState.isLoading)
-            MaterialBanner(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              content: Text(syncState.valueOrNull!),
-              leading: const Icon(Icons.cloud_done_rounded, size: 18),
-              actions: [
-                TextButton(
-                  onPressed: () => ref.invalidate(syncStatusProvider),
-                  child: const Text('Dismiss'),
-                ),
-              ],
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1080),
-                child: TextField(
-                  onChanged: (val) =>
-                      ref.read(librarySearchQueryProvider.notifier).state = val,
-                  decoration: const InputDecoration(
-                    hintText: 'Search published Urdu / Hindi books...',
-                    prefixIcon: Icon(Icons.search_rounded),
-                    isDense: true,
+      body: PremiumBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              // Windows 12 style floating acrylic top bar
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1120),
+                    child: GlassCard(
+                      borderRadius: 18,
+                      blurSigma: 20,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [palette.spineStart, palette.spineEnd],
+                              ),
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color:
+                                    palette.goldAccent.withValues(alpha: 0.50),
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.menu_book_rounded,
+                              size: 20,
+                              color: palette.goldAccent,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  AppConstants.appName,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                                Text(
+                                  'Published Library • $glossaryCount offline glossary words',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: palette.mutedInk,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _HeaderProfileButton(
+                            user: authUser,
+                            onOpenAccountDialog: () => _showAccountModal(
+                              context,
+                              ref,
+                              authUser,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-          Expanded(
-            child: booksAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Database error: $err')),
-              data: (books) {
-                final filtered = query.trim().isEmpty
-                    ? books
-                    : books.where((b) {
-                        final q = query.trim().toLowerCase();
-                        return b.titleHindi.toLowerCase().contains(q) ||
-                            (b.titleUrdu?.toLowerCase().contains(q) ?? false);
-                      }).toList();
-
-                if (filtered.isEmpty) {
-                  return _EmptyLibraryView(
-                    hasAnyBooks: books.isNotEmpty,
-                    onLoadSample: () async {
-                      await ref
-                          .read(syncServiceProvider)
-                          .loadOfflineSampleBook();
-                      ref.invalidate(glossaryCountProvider);
-                    },
-                    onSync: AppConfig.isSupabaseConfigured
-                        ? () =>
-                            ref.read(syncStatusProvider.notifier).syncLibrary()
-                        : null,
-                  );
-                }
-
-                return LayoutBuilder(
-                  builder: (ctx, constraints) {
-                    final width = constraints.maxWidth;
-                    final crossAxisCount = width >= 980
-                        ? 3
-                        : width >= 640
-                            ? 2
-                            : 1;
-
-                    return Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 1080),
-                        child: RefreshIndicator(
-                          onRefresh: () => ref
-                              .read(syncStatusProvider.notifier)
-                              .syncLibrary(),
-                          child: GridView.builder(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: crossAxisCount,
-                              crossAxisSpacing: 14,
-                              mainAxisSpacing: 14,
-                              mainAxisExtent: 210,
-                            ),
-                            itemCount: filtered.length,
-                            itemBuilder: (ctx, index) {
-                              final book = filtered[index];
-                              return _PublishedBookCard(
-                                book: book,
-                                onOpen: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) =>
-                                          ReaderScreen(bookId: book.id),
-                                    ),
-                                  );
-                                },
-                                onDownloadOffline:
-                                    AppConfig.isSupabaseConfigured &&
-                                            !book.pendingSync
-                                        ? () => ref
-                                            .read(syncStatusProvider.notifier)
-                                            .syncBookOffline(book)
-                                        : null,
-                              );
-                            },
-                          ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1120),
+                    child: TextField(
+                      onChanged: (val) =>
+                          ref.read(librarySearchQueryProvider.notifier).state =
+                              val,
+                      decoration: InputDecoration(
+                        hintText: 'Search published Urdu / Hindi books...',
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          color: palette.goldAccent,
+                        ),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
                         ),
                       ),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: booksAsync.when(
+                  loading: () =>
+                      const Center(child: CircularProgressIndicator()),
+                  error: (err, _) =>
+                      Center(child: Text('Database error: $err')),
+                  data: (books) {
+                    final filtered = query.trim().isEmpty
+                        ? books
+                        : books.where((b) {
+                            final q = query.trim().toLowerCase();
+                            return b.titleHindi.toLowerCase().contains(q) ||
+                                (b.titleUrdu?.toLowerCase().contains(q) ??
+                                    false);
+                          }).toList();
+
+                    if (filtered.isEmpty) {
+                      return _EmptyLibraryView(
+                        hasAnyBooks: books.isNotEmpty,
+                        onLoadSample: () async {
+                          await ref
+                              .read(syncServiceProvider)
+                              .loadOfflineSampleBook();
+                          ref.invalidate(glossaryCountProvider);
+                        },
+                        onSync: AppConfig.isSupabaseConfigured
+                            ? () => ref
+                                .read(syncStatusProvider.notifier)
+                                .syncLibrary()
+                            : null,
+                      );
+                    }
+
+                    return LayoutBuilder(
+                      builder: (ctx, constraints) {
+                        final width = constraints.maxWidth;
+                        final crossAxisCount = width >= 1020
+                            ? 3
+                            : width >= 660
+                                ? 2
+                                : 1;
+
+                        return Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1120),
+                            child: RefreshIndicator(
+                              onRefresh: () => ref
+                                  .read(syncStatusProvider.notifier)
+                                  .syncLibrary(),
+                              child: GridView.builder(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: crossAxisCount,
+                                  crossAxisSpacing: 16,
+                                  mainAxisSpacing: 16,
+                                  mainAxisExtent: 214,
+                                ),
+                                itemCount: filtered.length,
+                                itemBuilder: (ctx, index) {
+                                  final book = filtered[index];
+                                  return _PublishedBookCard(
+                                    book: book,
+                                    onOpen: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              ReaderScreen(bookId: book.id),
+                                        ),
+                                      );
+                                    },
+                                    onDownloadOffline:
+                                        AppConfig.isSupabaseConfigured &&
+                                                !book.pendingSync
+                                            ? () => ref
+                                                .read(
+                                                  syncStatusProvider.notifier,
+                                                )
+                                                .syncBookOffline(book)
+                                            : null,
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     );
                   },
-                );
-              },
-            ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  void _showOfflineGlossaryDialog(BuildContext context) {
+  void _showAccountModal(
+    BuildContext context,
+    WidgetRef ref,
+    GoogleAuthUser? user,
+  ) {
+    if (user == null) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          shape: const RoundedRectangleBorder(side: BorderSide.none),
+          insetPadding: const EdgeInsets.all(24),
+          child: GoogleSignInCard(
+            title: 'Sign in with Google',
+            subtitle:
+                'Sign in with Google to sync your profile, create drafts, and publish Urdu-to-Hindi books.',
+            isDialog: true,
+            onClose: () {
+              if (ctx.mounted) {
+                Navigator.of(ctx).maybePop();
+              }
+            },
+          ),
+        ),
+      );
+      return;
+    }
+
+    final palette = AppPalette.of(context);
     showDialog<void>(
       context: context,
-      builder: (ctx) => const _OfflineGlossaryBrowserDialog(),
+      builder: (ctx) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 380),
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ProfileAvatarCircle(user: user, size: 64),
+                const SizedBox(height: 12),
+                Text(
+                  user.displayName ?? 'Google Account',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                if (user.email != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    user.email!,
+                    style: TextStyle(fontSize: 13, color: palette.mutedInk),
+                  ),
+                ],
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onOpenCreatorTab?.call();
+                        },
+                        child: const Text('My Drafts'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          await ref
+                              .read(authActionControllerProvider.notifier)
+                              .signOut();
+                        },
+                        child: const Text('Sign Out'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
 
-class _PublishedBookCard extends StatelessWidget {
+class _HeaderProfileButton extends StatelessWidget {
+  const _HeaderProfileButton({
+    required this.user,
+    required this.onOpenAccountDialog,
+  });
+
+  final GoogleAuthUser? user;
+  final VoidCallback onOpenAccountDialog;
+
+  @override
+  Widget build(BuildContext context) {
+    final tooltip = user != null
+        ? (user!.displayName ?? user!.email ?? 'Signed in with Google')
+        : 'Sign in with Google';
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onOpenAccountDialog,
+        child: Padding(
+          padding: const EdgeInsets.all(2),
+          child: _ProfileAvatarCircle(user: user, size: 38),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileAvatarCircle extends StatelessWidget {
+  const _ProfileAvatarCircle({
+    required this.user,
+    required this.size,
+  });
+
+  final GoogleAuthUser? user;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final avatarUrl = user?.avatarUrl?.trim();
+    final hasNetworkPhoto =
+        avatarUrl != null && avatarUrl.isNotEmpty && avatarUrl.startsWith('http');
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [palette.spineStart, palette.spineEnd],
+        ),
+        border: Border.all(
+          color: user != null
+              ? palette.emeraldAccent.withValues(alpha: 0.80)
+              : palette.goldAccent.withValues(alpha: 0.55),
+          width: 1.5,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: hasNetworkPhoto
+          ? Image.network(
+              avatarUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _DefaultAvatarFallback(user: user),
+            )
+          : _DefaultAvatarFallback(user: user),
+    );
+  }
+}
+
+class _DefaultAvatarFallback extends StatelessWidget {
+  const _DefaultAvatarFallback({required this.user});
+
+  final GoogleAuthUser? user;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final name = user?.displayName?.trim() ?? user?.email?.trim() ?? '';
+    if (name.isNotEmpty) {
+      return Center(
+        child: Text(
+          name.characters.first.toUpperCase(),
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 15,
+            color: palette.goldAccent,
+          ),
+        ),
+      );
+    }
+    return Icon(
+      Icons.person_rounded,
+      size: 20,
+      color: palette.goldAccent,
+    );
+  }
+}
+
+/// Card Design E — Nested Glass Bookmark Card:
+/// Outer frosted Windows-12 specular frame + nested inset glass container,
+/// hanging golden bookmark ribbon, clean Urdu RTL + Hindi LTR stack, and
+/// crisp bottom progress + `Read Now ->` footer.
+class _PublishedBookCard extends StatefulWidget {
   const _PublishedBookCard({
     required this.book,
     required this.onOpen,
@@ -207,19 +450,50 @@ class _PublishedBookCard extends StatelessWidget {
   final VoidCallback? onDownloadOffline;
 
   @override
+  State<_PublishedBookCard> createState() => _PublishedBookCardState();
+}
+
+class _PublishedBookCardState extends State<_PublishedBookCard> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = AppPalette.of(context);
+    final book = widget.book;
     final total = book.totalPages;
     final hasProgress = book.lastReadPage > 0 && total > 0;
     final progressRatio =
         hasProgress ? (book.lastReadPage / total).clamp(0.0, 1.0) : 0.0;
+    final pct = (progressRatio * 100).round();
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onOpen,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GlassCard(
+        borderRadius: 24,
+        blurSigma: 22,
+        highlighted: _hovered,
+        highlightColor: palette.goldAccent,
+        onTap: widget.onOpen,
+        padding: const EdgeInsets.all(10),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Colors.white.withValues(alpha: _hovered ? 0.085 : 0.06),
+                Colors.white.withValues(alpha: 0.015),
+              ],
+            ),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: _hovered ? 0.14 : 0.085),
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -227,109 +501,143 @@ class _PublishedBookCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (book.titleUrdu != null &&
-                            book.titleUrdu!.trim().isNotEmpty)
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: Text(
-                              book.titleUrdu!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textDirection: TextDirection.rtl,
-                              style: TextStyle(
-                                fontFamily: AppConstants.urduFontFamily,
-                                fontSize: 16,
-                                height: 1.6,
-                                color: theme.colorScheme.primary,
-                              ),
-                            ),
-                          ),
-                        Text(
-                          book.titleHindi,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontFamily: AppConstants.hindiFontFamily,
-                            fontWeight: FontWeight.w700,
-                            height: 1.25,
-                          ),
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: _FluentStatusPill(
+                          isSynced: book.isOfflineSynced,
+                          label: book.isOfflineSynced
+                              ? 'Offline Ready'
+                              : '${book.cachedPagesCount}/$total Cached',
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (widget.onDownloadOffline != null && !book.isOfflineSynced)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8, right: 6),
+                      child: IconButton(
+                        tooltip: 'Sync book offline',
+                        onPressed: widget.onDownloadOffline,
+                        icon: Icon(
+                          Icons.download_for_offline_outlined,
+                          size: 19,
+                          color: palette.emeraldAccent,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  // Hanging golden bookmark ribbon flush to top border
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                    decoration: BoxDecoration(
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(10),
+                      ),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0xFFE7C278),
+                          Color(0xFFC49540),
+                        ],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFFE7C278).withValues(alpha: 0.28),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
                         ),
                       ],
+                    ),
+                    child: Text(
+                      '$total ${total == 1 ? 'Page' : 'Pages'}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF1B1304),
+                      ),
                     ),
                   ),
                 ],
               ),
-              const Spacer(),
-              if (hasProgress) ...[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Page ${book.lastReadPage} / $total',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+              const SizedBox(height: 10),
+              if (book.titleUrdu != null &&
+                  book.titleUrdu!.trim().isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.only(right: 2),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      book.titleUrdu!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textDirection: TextDirection.rtl,
+                      style: TextStyle(
+                        fontFamily: AppConstants.urduFontFamily,
+                        fontSize: 16,
+                        height: 1.75,
+                        color: const Color(0xFFF2D28B),
                       ),
                     ),
-                    Text(
-                      '${(progressRatio * 100).round()}%',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: progressRatio,
-                    minHeight: 5,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
               ],
+              Text(
+                book.titleHindi,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontFamily: AppConstants.hindiFontFamily,
+                  fontWeight: FontWeight.w700,
+                  height: 1.25,
+                ),
+              ),
+              const Spacer(),
+              Divider(
+                color: Colors.white.withValues(alpha: 0.10),
+                height: 18,
+              ),
               Row(
                 children: [
                   Expanded(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _CardBadge(
-                          icon: Icons.auto_stories_outlined,
-                          label: '$total ${total == 1 ? 'Page' : 'Pages'}',
-                          color: theme.colorScheme.primaryContainer,
-                          textColor: theme.colorScheme.onPrimaryContainer,
+                    child: RichText(
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      text: TextSpan(
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: palette.mutedInk,
+                          fontSize: 12.5,
                         ),
-                        _CardBadge(
-                          icon: book.isOfflineSynced
-                              ? Icons.offline_pin_rounded
-                              : Icons.cloud_download_outlined,
-                          label: book.isOfflineSynced
-                              ? 'Offline Ready'
-                              : '${book.cachedPagesCount}/$total Cached',
-                          color: book.isOfflineSynced
-                              ? const Color(0xFFE3F2EA)
-                              : theme.colorScheme.surfaceContainerHighest,
-                          textColor: book.isOfflineSynced
-                              ? const Color(0xFF1A5D3B)
-                              : theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ],
+                        children: [
+                          TextSpan(
+                            text: hasProgress
+                                ? 'Page ${book.lastReadPage}/$total • '
+                                : 'Progress: ',
+                          ),
+                          TextSpan(
+                            text: '$pct%',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: palette.goldAccent,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  if (onDownloadOffline != null && !book.isOfflineSynced)
-                    IconButton(
-                      tooltip: 'Sync book offline',
-                      onPressed: onDownloadOffline,
-                      icon: const Icon(Icons.download_for_offline_outlined),
-                      visualDensity: VisualDensity.compact,
+                  const SizedBox(width: 8),
+                  Text(
+                    hasProgress ? 'Continue →' : 'Read Now →',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: palette.emeraldAccent,
                     ),
+                  ),
                 ],
               ),
             ],
@@ -340,38 +648,59 @@ class _PublishedBookCard extends StatelessWidget {
   }
 }
 
-class _CardBadge extends StatelessWidget {
-  const _CardBadge({
-    required this.icon,
+class _FluentStatusPill extends StatelessWidget {
+  const _FluentStatusPill({
+    required this.isSynced,
     required this.label,
-    required this.color,
-    required this.textColor,
   });
 
-  final IconData icon;
+  final bool isSynced;
   final String label;
-  final Color color;
-  final Color textColor;
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final dotColor = isSynced ? palette.emeraldAccent : palette.mutedInk;
+    final fgColor = isSynced ? palette.successFg : palette.mutedInk;
+    final bgColor =
+        isSynced ? palette.successBg : Colors.white.withValues(alpha: 0.08);
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
       decoration: BoxDecoration(
-        color: color,
+        color: bgColor,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13.5, color: textColor),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: textColor,
+          Container(
+            width: 6.5,
+            height: 6.5,
+            decoration: BoxDecoration(
+              color: dotColor,
+              shape: BoxShape.circle,
+              boxShadow: isSynced
+                  ? [
+                      BoxShadow(
+                        color: dotColor.withValues(alpha: 0.7),
+                        blurRadius: 6,
+                      ),
+                    ]
+                  : null,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: fgColor,
+              ),
             ),
           ),
         ],
@@ -394,20 +723,36 @@ class _EmptyLibraryView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = AppPalette.of(context);
+
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: GlassCard(
+          margin: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.library_books_outlined,
-                size: 58,
-                color: theme.colorScheme.primary.withValues(alpha: 0.7),
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [palette.spineStart, palette.spineEnd],
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: palette.goldAccent.withValues(alpha: 0.55),
+                  ),
+                ),
+                child: Icon(
+                  Icons.library_books_rounded,
+                  size: 32,
+                  color: palette.goldAccent,
+                ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 18),
               Text(
                 hasAnyBooks
                     ? 'No books match your search'
@@ -423,12 +768,13 @@ class _EmptyLibraryView extends StatelessWidget {
                     ? 'Try a different Hindi or Urdu book title.'
                     : 'Sync with Supabase to fetch published Urdu-to-Hindi books, or load the offline sample book to test the reader.',
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: palette.mutedInk,
+                  height: 1.45,
                 ),
                 textAlign: TextAlign.center,
               ),
               if (!hasAnyBooks) ...[
-                const SizedBox(height: 20),
+                const SizedBox(height: 22),
                 Wrap(
                   spacing: 10,
                   runSpacing: 10,
@@ -448,103 +794,6 @@ class _EmptyLibraryView extends StatelessWidget {
                   ],
                 ),
               ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _OfflineGlossaryBrowserDialog extends ConsumerStatefulWidget {
-  const _OfflineGlossaryBrowserDialog();
-
-  @override
-  ConsumerState<_OfflineGlossaryBrowserDialog> createState() =>
-      _OfflineGlossaryBrowserDialogState();
-}
-
-class _OfflineGlossaryBrowserDialogState
-    extends ConsumerState<_OfflineGlossaryBrowserDialog> {
-  String _query = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final resultsAsync = ref.watch(glossarySearchProvider(_query));
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 620),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Offline Hindi Glossary',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                onChanged: (v) => setState(() => _query = v),
-                decoration: const InputDecoration(
-                  hintText: 'Search word (nukta optional, e.g. खामोश)...',
-                  prefixIcon: Icon(Icons.search_rounded),
-                  isDense: true,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: resultsAsync.when(
-                  loading: () =>
-                      const Center(child: CircularProgressIndicator()),
-                  error: (e, _) => Center(child: Text('Error: $e')),
-                  data: (items) {
-                    if (items.isEmpty) {
-                      return const Center(
-                        child: Text('No glossary words found yet.'),
-                      );
-                    }
-                    return ListView.separated(
-                      itemCount: items.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemBuilder: (ctx, i) {
-                        final item = items[i];
-                        return ListTile(
-                          title: Text(
-                            item.word,
-                            style: const TextStyle(
-                              fontFamily: AppConstants.hindiFontFamily,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          subtitle: Text(
-                            item.relatedWords.join(' • '),
-                            style: const TextStyle(
-                              fontFamily: AppConstants.hindiFontFamily,
-                            ),
-                          ),
-                          trailing: item.isPhrase
-                              ? const Chip(label: Text('Phrase'))
-                              : null,
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
             ],
           ),
         ),

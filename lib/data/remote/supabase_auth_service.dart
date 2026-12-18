@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:msm_books/core/config/app_config.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -32,18 +33,18 @@ class GoogleAuthUser {
   }
 }
 
-/// Handles Google-only authentication directly against Supabase Auth (PKCE).
+/// Handles Google-only authentication directly against Supabase Auth:
 ///
-/// - Mobile (Android/iOS): uses `signInWithOAuth(OAuthProvider.google)` with
-///   deep-link redirect `io.msm.msmbooks://login-callback`.
-/// - Desktop (Linux/Windows/macOS): spins up an ephemeral local loopback HTTP
-///   callback server so Google OAuth PKCE completes cleanly in the system
-///   browser without hardcoding any Google OAuth client ID or secret.
+/// - Android: 100% Native Google Sign-In (`google_sign_in` + `signInWithIdToken`)
+///   with zero browser redirects, configured via compile-time `GOOGLE_WEB_CLIENT_ID`.
+/// - Desktop (Linux/Windows/macOS): local loopback HTTP PKCE callback server.
+/// - iOS: deep-link OAuth (`io.msm.msmbooks://login-callback`).
 class SupabaseAuthService {
   SupabaseAuthService(this._client);
 
   final SupabaseClient? _client;
   HttpServer? _activeLoopbackServer;
+  static bool _googleInitialized = false;
 
   bool get isConfigured => _client != null && AppConfig.isSupabaseConfigured;
 
@@ -53,12 +54,14 @@ class SupabaseAuthService {
     return GoogleAuthUser.fromSupabaseUser(user);
   }
 
-  Stream<GoogleAuthUser?> watchAuthUser() {
+  Stream<GoogleAuthUser?> watchAuthUser() async* {
     final client = _client;
     if (client == null) {
-      return Stream.value(null);
+      yield null;
+      return;
     }
-    return client.auth.onAuthStateChange.map((event) {
+    yield currentUser;
+    yield* client.auth.onAuthStateChange.map((event) {
       final user = event.session?.user ?? client.auth.currentUser;
       if (user == null) return null;
       return GoogleAuthUser.fromSupabaseUser(user);
@@ -71,6 +74,11 @@ class SupabaseAuthService {
       throw StateError(
         'Cloud configuration is missing in this build. Pass SUPABASE_URL and SUPABASE_ANON_KEY via --dart-define-from-file.',
       );
+    }
+
+    if (!kIsWeb && Platform.isAndroid) {
+      await _signInAndroidNative(client);
+      return;
     }
 
     final isDesktop = !kIsWeb &&
@@ -87,6 +95,50 @@ class SupabaseAuthService {
     );
     if (!launched) {
       throw StateError('Could not launch browser for Google Sign-In.');
+    }
+  }
+
+  Future<void> _signInAndroidNative(SupabaseClient client) async {
+    final webClientId = AppConfig.googleWebClientId.trim();
+    if (webClientId.isEmpty) {
+      throw StateError(
+        'Native Android Google Sign-In requires GOOGLE_WEB_CLIENT_ID in build config.',
+      );
+    }
+
+    if (!_googleInitialized) {
+      await GoogleSignIn.instance.initialize(serverClientId: webClientId);
+      _googleInitialized = true;
+    }
+
+    try {
+      final account = await GoogleSignIn.instance.authenticate(
+        scopeHint: const ['email', 'profile'],
+      );
+      final idToken = account.authentication.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw const AuthException(
+          'Google Sign-In did not return an ID token.',
+        );
+      }
+
+      final authz = await account.authorizationClient.authorizationForScopes(
+        const ['email', 'profile'],
+      );
+
+      await client.auth.signInWithIdToken(
+        provider: OAuthProvider.google,
+        idToken: idToken,
+        accessToken: authz?.accessToken,
+      );
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled ||
+          e.code == GoogleSignInExceptionCode.interrupted) {
+        throw StateError('Google sign-in was cancelled.');
+      }
+      throw AuthException(
+        e.description ?? 'Native Google sign-in failed (${e.code.name}).',
+      );
     }
   }
 
@@ -151,7 +203,7 @@ class SupabaseAuthService {
 
         if (!completer.isCompleted) {
           completer.complete(
-            Uri.parse('http://127.0.0.1:${server.port}$uri'),
+            Uri.parse('http://127.0.0.1:${server.port}').resolveUri(uri),
           );
         }
       },
@@ -219,6 +271,11 @@ class SupabaseAuthService {
 
   Future<void> signOut() async {
     await cancelPendingDesktopSignIn();
+    if (!kIsWeb && Platform.isAndroid && _googleInitialized) {
+      try {
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+    }
     await _client?.auth.signOut();
   }
 
@@ -247,10 +304,10 @@ class SupabaseAuthService {
   <meta charset="utf-8">
   <title>$title</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #f7f4ec; color: #23190f; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
-    .card { background: #fff; border: 1px solid #e4d8be; border-radius: 16px; padding: 32px; max-width: 420px; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.06); }
-    h1 { font-size: 20px; margin-top: 0; color: #1f5b4c; }
-    p { font-size: 15px; line-height: 1.5; }
+    body { font-family: system-ui, sans-serif; background: #060A0E; color: #F5F1E8; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+    .card { background: rgba(24, 35, 44, 0.85); border: 1px solid rgba(231, 194, 120, 0.35); border-radius: 20px; padding: 32px; max-width: 420px; text-align: center; box-shadow: 0 20px 44px rgba(0,0,0,0.45); }
+    h1 { font-size: 20px; margin-top: 0; color: #E7C278; }
+    p { font-size: 15px; line-height: 1.5; color: #9BA8B7; }
   </style>
 </head>
 <body>

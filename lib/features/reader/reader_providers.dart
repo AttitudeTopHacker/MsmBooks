@@ -19,22 +19,54 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettingsState> {
     await _store.save(state);
   }
 
-  Future<void> toggleViewMode() async {
-    final next = state.viewMode == ReaderViewMode.bilingual
-        ? ReaderViewMode.hindiOnly
-        : ReaderViewMode.bilingual;
+  Future<void> cycleViewMode() async {
+    final next = switch (state.viewMode) {
+      ReaderViewMode.bilingual => ReaderViewMode.hindiOnly,
+      ReaderViewMode.hindiOnly => ReaderViewMode.urduOnly,
+      ReaderViewMode.urduOnly => ReaderViewMode.bilingual,
+    };
     await setViewMode(next);
   }
 
-  Future<void> increaseFontScale() async {
-    final next = (state.fontScale + 0.1).clamp(0.75, 1.8);
-    state = state.copyWith(fontScale: double.parse(next.toStringAsFixed(2)));
+  Future<void> setShowHindi(bool show) async {
+    final next = show ? ReaderViewMode.bilingual : ReaderViewMode.urduOnly;
+    await setViewMode(next);
+  }
+
+  Future<void> increaseUrduFontScale() async {
+    final next = (state.urduFontScale + 0.1).clamp(0.70, 2.0);
+    state = state.copyWith(
+      urduFontScale: double.parse(next.toStringAsFixed(2)),
+    );
     await _store.save(state);
   }
 
-  Future<void> decreaseFontScale() async {
-    final next = (state.fontScale - 0.1).clamp(0.75, 1.8);
-    state = state.copyWith(fontScale: double.parse(next.toStringAsFixed(2)));
+  Future<void> decreaseUrduFontScale() async {
+    final next = (state.urduFontScale - 0.1).clamp(0.70, 2.0);
+    state = state.copyWith(
+      urduFontScale: double.parse(next.toStringAsFixed(2)),
+    );
+    await _store.save(state);
+  }
+
+  Future<void> increaseHindiFontScale() async {
+    final next = (state.hindiFontScale + 0.1).clamp(0.60, 2.0);
+    state = state.copyWith(
+      hindiFontScale: double.parse(next.toStringAsFixed(2)),
+    );
+    await _store.save(state);
+  }
+
+  Future<void> decreaseHindiFontScale() async {
+    final next = (state.hindiFontScale - 0.1).clamp(0.60, 2.0);
+    state = state.copyWith(
+      hindiFontScale: double.parse(next.toStringAsFixed(2)),
+    );
+    await _store.save(state);
+  }
+
+  Future<void> resetFontScales() async {
+    state = state.copyWith(urduFontScale: 1.0, hindiFontScale: 1.0);
     await _store.save(state);
   }
 

@@ -9,8 +9,8 @@ final publishedBooksProvider = StreamProvider<List<BookModel>>((ref) {
 
 final librarySearchQueryProvider = StateProvider<String>((ref) => '');
 
-final glossaryCountProvider = FutureProvider<int>((ref) {
-  return ref.watch(appDatabaseProvider).getGlossaryCount();
+final glossaryCountProvider = StreamProvider<int>((ref) {
+  return ref.watch(appDatabaseProvider).watchGlossaryCount();
 });
 
 final glossarySearchProvider =
@@ -23,7 +23,7 @@ class SyncStatusNotifier extends StateNotifier<AsyncValue<String?>> {
 
   final Ref _ref;
 
-  Future<void> syncLibrary() async {
+  Future<void> syncLibrary({bool silent = false}) async {
     final sync = _ref.read(syncServiceProvider);
     if (!sync.isCloudEnabled) {
       state = const AsyncData<String?>('Offline mode');
@@ -32,12 +32,19 @@ class SyncStatusNotifier extends StateNotifier<AsyncValue<String?>> {
     state = const AsyncLoading<String?>();
     try {
       final result = await sync.syncAll();
-      _ref.invalidate(glossaryCountProvider);
       state = AsyncData<String?>(
         'Synced ${result.booksSynced} books • ${result.glossarySynced} glossary updates',
       );
     } catch (e, st) {
-      state = AsyncError<String?>(e, st);
+      if (silent) {
+        // Offline-first startup continues cleanly from cached SQLite data.
+        state = const AsyncData<String?>('Offline mode — showing cached library');
+        return;
+      }
+      state = AsyncError<String?>(
+        StateError('Could not reach Supabase right now. Showing offline data.'),
+        st,
+      );
     }
   }
 
@@ -51,12 +58,14 @@ class SyncStatusNotifier extends StateNotifier<AsyncValue<String?>> {
         expectedRemoteTotalPages: book.totalPages,
       );
       final glossaryCount = await sync.syncGlossary();
-      _ref.invalidate(glossaryCountProvider);
       state = AsyncData<String?>(
         'Downloaded $pagesCount page updates & $glossaryCount glossary entries for "${book.titleHindi}"',
       );
     } catch (e, st) {
-      state = AsyncError<String?>(e, st);
+      state = AsyncError<String?>(
+        StateError('Offline download failed. Please check your internet connection.'),
+        st,
+      );
     }
   }
 }

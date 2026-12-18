@@ -397,7 +397,7 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  Future<void> pruneDeletedPages(
+  Future<int> pruneDeletedPages(
     String bookId,
     Set<int> validPageNumbers,
   ) async {
@@ -408,8 +408,9 @@ class AppDatabase extends _$AppDatabase {
         .where((p) => !validPageNumbers.contains(p.pageNumber))
         .map((p) => p.id)
         .toList();
-    if (toDelete.isEmpty) return;
+    if (toDelete.isEmpty) return 0;
     await (delete(bookPages)..where((t) => t.id.isIn(toDelete))).go();
+    return toDelete.length;
   }
 
   Future<void> deletePageById(String pageId, String bookId) async {
@@ -750,6 +751,13 @@ class AppDatabase extends _$AppDatabase {
           ..where((t) => t.pendingSync.equals(true)))
         .get();
     return rows.map(_mapWordRow).toList();
+  }
+
+  Stream<int> watchGlossaryCount() {
+    return customSelect(
+      'SELECT COUNT(*) AS cnt FROM word_meanings',
+      readsFrom: {wordMeanings},
+    ).watchSingle().map((row) => row.read<int>('cnt'));
   }
 
   Future<int> getGlossaryCount() async {

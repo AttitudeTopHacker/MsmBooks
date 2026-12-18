@@ -52,10 +52,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       setState(() => _syncingBook = true);
     }
     try {
-      final pagesUpdated = await sync.syncBookPages(widget.bookId);
-      await sync.syncGlossary();
-      if (mounted && pagesUpdated > 0) {
+      final pagesChanged = await sync.syncBookPages(widget.bookId);
+      final glossaryChanged = await sync.syncGlossary();
+      if (!mounted) return;
+      if (pagesChanged > 0) {
         ref.invalidate(orderedPageNumbersProvider(widget.bookId));
+      }
+      if (pagesChanged > 0 || glossaryChanged > 0) {
+        ref.invalidate(pageContentProvider);
       }
     } catch (_) {
       // Offline reading continues uninterrupted using locally cached pages.
@@ -116,46 +120,49 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
     final selectedPage = await showDialog<int>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: palette.surface,
-        title: Text(
-          'Jump to Page',
-          style: TextStyle(color: palette.urduInk),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Available pages: ${pageNumbers.first} – ${pageNumbers.last} (${pageNumbers.length} total)',
-              style: TextStyle(color: palette.mutedInk, fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              keyboardType: TextInputType.number,
-              autofocus: true,
-              style: TextStyle(color: palette.urduInk),
-              decoration: const InputDecoration(
-                labelText: 'Page number',
+      builder: (ctx) => Theme(
+        data: AppTheme.forReader(palette),
+        child: AlertDialog(
+          backgroundColor: palette.surface,
+          title: Text(
+            'Jump to Page',
+            style: TextStyle(color: palette.urduInk),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Available pages: ${pageNumbers.first} – ${pageNumbers.last} (${pageNumbers.length} total)',
+                style: TextStyle(color: palette.mutedInk, fontSize: 13),
               ),
-              onSubmitted: (val) {
-                Navigator.of(ctx).pop(int.tryParse(val.trim()));
-              },
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                style: TextStyle(color: palette.urduInk),
+                decoration: const InputDecoration(
+                  labelText: 'Page number',
+                ),
+                onSubmitted: (val) {
+                  Navigator.of(ctx).pop(int.tryParse(val.trim()));
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(ctx).pop(int.tryParse(controller.text.trim())),
+              child: const Text('Go'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(ctx).pop(int.tryParse(controller.text.trim())),
-            child: const Text('Go'),
-          ),
-        ],
       ),
     );
     controller.dispose();
@@ -173,126 +180,204 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   void _openComfortControls(ReaderColorPalette palette) {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
       builder: (ctx) => Consumer(
         builder: (ctx, modalRef, _) {
           final settings = modalRef.watch(readerSettingsProvider);
           final notifier = modalRef.read(readerSettingsProvider.notifier);
           final currentPalette = ReaderColorPalette.forMode(settings.themeMode);
 
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Reading Comfort',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: currentPalette.urduInk,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Theme',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: currentPalette.mutedInk,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SegmentedButton<ReaderThemeMode>(
-                    segments: ReaderThemeMode.values
-                        .map(
-                          (m) => ButtonSegment<ReaderThemeMode>(
-                            value: m,
-                            label: Text(m.label),
-                          ),
-                        )
-                        .toList(),
-                    selected: {settings.themeMode},
-                    onSelectionChanged: (set) {
-                      notifier.setThemeMode(set.first);
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Script Layout',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: currentPalette.mutedInk,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SegmentedButton<ReaderViewMode>(
-                    segments: ReaderViewMode.values
-                        .map(
-                          (m) => ButtonSegment<ReaderViewMode>(
-                            value: m,
-                            label: Text(m.label),
-                          ),
-                        )
-                        .toList(),
-                    selected: {settings.viewMode},
-                    onSelectionChanged: (set) {
-                      notifier.setViewMode(set.first);
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
+          return Theme(
+            data: AppTheme.forReader(currentPalette),
+            child: Material(
+              color: currentPalette.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(22),
+                ),
+                side: BorderSide(color: currentPalette.cardBorder),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SafeArea(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Text(
-                          'Font Size (${(settings.fontScale * 100).round()}%)',
+                      Text(
+                        'Reading Comfort',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: currentPalette.urduInk,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Theme',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: currentPalette.mutedInk,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SegmentedButton<ReaderThemeMode>(
+                        segments: ReaderThemeMode.values
+                            .map(
+                              (m) => ButtonSegment<ReaderThemeMode>(
+                                value: m,
+                                label: Text(m.label),
+                              ),
+                            )
+                            .toList(),
+                        selected: {settings.themeMode},
+                        onSelectionChanged: (set) {
+                          notifier.setThemeMode(set.first);
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Script Layout',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: currentPalette.mutedInk,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SegmentedButton<ReaderViewMode>(
+                        segments: ReaderViewMode.values
+                            .map(
+                              (m) => ButtonSegment<ReaderViewMode>(
+                                value: m,
+                                label: Text(m.label),
+                              ),
+                            )
+                            .toList(),
+                        selected: {settings.viewMode},
+                        onSelectionChanged: (set) {
+                          notifier.setViewMode(set.first);
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Urdu Font (${(settings.urduFontScale * 100).round()}%)',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: currentPalette.urduInk,
+                              ),
+                            ),
+                          ),
+                          OutlinedButton(
+                            key: const Key('urdu_font_dec'),
+                            onPressed: notifier.decreaseUrduFontScale,
+                            child: const Text('A-'),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            key: const Key('urdu_font_inc'),
+                            onPressed: notifier.increaseUrduFontScale,
+                            child: const Text('A+'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Hindi Font (${(settings.hindiFontScale * 100).round()}%)',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: currentPalette.urduInk,
+                                  ),
+                                ),
+                                Text(
+                                  settings.viewMode.showsHindi
+                                      ? '${(18 * settings.hindiFontScale).round()}px Devanagari'
+                                      : 'Hindi hidden (Only Urdu active)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: currentPalette.mutedInk,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          OutlinedButton(
+                            key: const Key('hindi_font_dec'),
+                            onPressed: settings.viewMode.showsHindi
+                                ? notifier.decreaseHindiFontScale
+                                : null,
+                            child: const Text('A-'),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            key: const Key('hindi_font_inc'),
+                            onPressed: settings.viewMode.showsHindi
+                                ? notifier.increaseHindiFontScale
+                                : null,
+                            child: const Text('A+'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        key: const Key('hide_hindi_switch'),
+                        contentPadding: EdgeInsets.zero,
+                        value: !settings.viewMode.showsHindi,
+                        onChanged: (hideHindi) =>
+                            notifier.setShowHindi(!hideHindi),
+                        title: Text(
+                          'Hide Hindi Transliteration',
                           style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
                             color: currentPalette.urduInk,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Read Urdu only without Hindi lines underneath',
+                          style: TextStyle(
+                            color: currentPalette.mutedInk,
+                            fontSize: 12,
                           ),
                         ),
                       ),
-                      OutlinedButton(
-                        onPressed: notifier.decreaseFontScale,
-                        child: const Text('A-'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: notifier.increaseFontScale,
-                        child: const Text('A+'),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: settings.showGlossaryHints,
+                        onChanged: (_) => notifier.toggleGlossaryHints(),
+                        title: Text(
+                          'Glossary Hints (Dotted Underline)',
+                          style: TextStyle(
+                            color: currentPalette.urduInk,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          isDesktopPlatform
+                              ? 'Click or right-click any Hindi word for offline meanings'
+                              : 'Long-press any Hindi word for offline meanings',
+                          style: TextStyle(
+                            color: currentPalette.mutedInk,
+                            fontSize: 12,
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: settings.showGlossaryHints,
-                    onChanged: (_) => notifier.toggleGlossaryHints(),
-                    title: Text(
-                      'Glossary Hints (Dotted Underline)',
-                      style: TextStyle(
-                        color: currentPalette.urduInk,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    subtitle: Text(
-                      isDesktopPlatform
-                          ? 'Click or right-click any Hindi word for offline meanings'
-                          : 'Long-press any Hindi word for offline meanings',
-                      style: TextStyle(
-                        color: currentPalette.mutedInk,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           );
@@ -328,15 +413,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     final book = bookAsync.valueOrNull;
 
     return Theme(
-      data: Theme.of(context).copyWith(
-        brightness: palette.brightness,
-        scaffoldBackgroundColor: palette.background,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: palette.accent,
-          brightness: palette.brightness,
-          surface: palette.surface,
-        ),
-      ),
+      data: AppTheme.forReader(palette),
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
@@ -376,7 +453,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                   ),
                 TextButton.icon(
                   onPressed: () =>
-                      ref.read(readerSettingsProvider.notifier).toggleViewMode(),
+                      ref.read(readerSettingsProvider.notifier).cycleViewMode(),
                   icon: Icon(
                     settings.viewMode == ReaderViewMode.bilingual
                         ? Icons.translate_rounded
@@ -618,7 +695,7 @@ class _ReaderTitle extends StatelessWidget {
               fontFamily: AppConstants.urduFontFamily,
               fontSize: 13,
               color: palette.mutedInk,
-              height: 1.4,
+              height: 1.55,
             ),
           ),
       ],
@@ -724,8 +801,8 @@ class _ReaderPageView extends ConsumerWidget {
         }
         final page = data.page;
         final hintKeys = data.glossaryHintKeys;
-        final urduFontSize = 21 * settings.fontScale;
-        final hindiFontSize = 18 * settings.fontScale;
+        final urduFontSize = 21 * settings.urduFontScale;
+        final hindiFontSize = 18 * settings.hindiFontScale;
 
         return Center(
           child: ConstrainedBox(
@@ -766,7 +843,8 @@ class _ReaderPageView extends ConsumerWidget {
                 final line = page.lines[idx - 1];
                 return _BilingualLineBlock(
                   line: line,
-                  showUrdu: settings.viewMode == ReaderViewMode.bilingual,
+                  showUrdu: settings.viewMode.showsUrdu,
+                  showHindi: settings.viewMode.showsHindi,
                   urduFontSize: urduFontSize,
                   hindiFontSize: hindiFontSize,
                   palette: palette,
@@ -792,6 +870,7 @@ class _BilingualLineBlock extends StatelessWidget {
   const _BilingualLineBlock({
     required this.line,
     required this.showUrdu,
+    required this.showHindi,
     required this.urduFontSize,
     required this.hindiFontSize,
     required this.palette,
@@ -801,6 +880,7 @@ class _BilingualLineBlock extends StatelessWidget {
 
   final BookLine line;
   final bool showUrdu;
+  final bool showHindi;
   final double urduFontSize;
   final double hindiFontSize;
   final ReaderColorPalette palette;
@@ -809,7 +889,9 @@ class _BilingualLineBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = HindiWordNormalizer.tokenizeLine(line.hindi);
+    final tokens = showHindi
+        ? HindiWordNormalizer.tokenizeLine(line.hindi)
+        : const <String>[];
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -836,30 +918,36 @@ class _BilingualLineBlock extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 8),
-            Divider(color: palette.cardBorder.withValues(alpha: 0.7), height: 1),
-            const SizedBox(height: 10),
+            if (showHindi) ...[
+              const SizedBox(height: 8),
+              Divider(
+                color: palette.cardBorder.withValues(alpha: 0.7),
+                height: 1,
+              ),
+              const SizedBox(height: 10),
+            ],
           ],
-          // Word-by-word interactive spans (`Wrap` + `GestureDetector`).
-          // Deliberately avoids SelectableText/SelectionArea so OS copy-paste
-          // menus never interfere with mobile long-press word lookup.
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (var i = 0; i < tokens.length; i++)
-                  _InteractiveHindiWord(
-                    token: tokens[i],
-                    fontSize: hindiFontSize,
-                    palette: palette,
-                    showDottedUnderline: hasHint(tokens, i),
-                    onLookup: () => onWordTriggered(tokens, i),
-                  ),
-              ],
+          if (showHindi)
+            // Word-by-word interactive spans (`Wrap` + `GestureDetector`).
+            // Deliberately avoids SelectableText/SelectionArea so OS copy-paste
+            // menus never interfere with mobile long-press word lookup.
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (var i = 0; i < tokens.length; i++)
+                    _InteractiveHindiWord(
+                      token: tokens[i],
+                      fontSize: hindiFontSize,
+                      palette: palette,
+                      showDottedUnderline: hasHint(tokens, i),
+                      onLookup: () => onWordTriggered(tokens, i),
+                    ),
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );

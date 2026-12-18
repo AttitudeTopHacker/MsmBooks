@@ -51,7 +51,11 @@ class AuthActionController extends StateNotifier<AsyncValue<void>> {
     state = const AsyncLoading<void>();
     try {
       await _auth.signInWithGoogle();
-      await _sync.syncAll();
+      try {
+        await _sync.syncAll();
+      } catch (_) {
+        // Keep authenticated session active even if background sync hits offline network.
+      }
       state = const AsyncData<void>(null);
     } catch (e, st) {
       state = AsyncError<void>(e, st);

@@ -11,6 +11,8 @@ class AppConfig {
       String.fromEnvironment('SUPABASE_ANON_KEY');
   static const String _supabasePublishableKey =
       String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+  static const String googleWebClientId =
+      String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
   static const int desktopOAuthPort =
       int.fromEnvironment('OAUTH_REDIRECT_PORT', defaultValue: 54321);
 

@@ -39,6 +39,7 @@ class SupabaseSyncService {
   final SupabaseClient? _client;
   static const _uuid = Uuid();
 
+  static const offlineSampleBookId = '00000000-0000-4000-8000-000000000001';
   static const _glossaryLastSyncKey = 'glossary_last_sync';
   static String _bookPagesSyncKey(String bookId) => 'book_pages_sync_$bookId';
 
@@ -66,7 +67,8 @@ class SupabaseSyncService {
       final userId = client.auth.currentUser?.id;
       final published = await _db.watchPublishedBooks().first;
       final targetIds = <String>{
-        for (final b in published) b.id,
+        for (final b in published)
+          if (b.id != offlineSampleBookId) b.id,
       };
       if (userId != null) {
         final owned = await _db.watchBooksByOwner(userId).first;
@@ -146,7 +148,7 @@ class SupabaseSyncService {
     int? expectedRemoteTotalPages,
   }) async {
     final client = _client;
-    if (client == null) return 0;
+    if (client == null || bookId == offlineSampleBookId) return 0;
 
     final lastSyncStr = await _db.getSyncMetadata(_bookPagesSyncKey(bookId));
     var totalSynced = 0;
@@ -168,6 +170,7 @@ class SupabaseSyncService {
 
       final rows = await query
           .order('updated_at', ascending: true)
+          .order('id', ascending: true)
           .range(offset, offset + batchSize - 1);
 
       final list = rows as List<dynamic>;
@@ -210,8 +213,21 @@ class SupabaseSyncService {
       );
     }
 
-    final remoteTotal = expectedRemoteTotalPages ??
-        (await _db.getBookById(bookId))?.totalPages;
+    var remoteTotal = expectedRemoteTotalPages;
+    if (remoteTotal == null) {
+      final remoteBook = await client
+          .from('books')
+          .select('total_pages')
+          .eq('id', bookId)
+          .maybeSingle();
+      if (remoteBook != null) {
+        remoteTotal = (remoteBook['total_pages'] as num).toInt();
+      } else {
+        remoteTotal = (await _db.getBookById(bookId))?.totalPages;
+      }
+    }
+
+    var prunedCount = 0;
     if (remoteTotal != null) {
       final cachedCount = await _db.getCachedPagesCount(bookId);
       if (cachedCount != remoteTotal) {
@@ -222,11 +238,11 @@ class SupabaseSyncService {
         final validNumbers = (pageNoRows as List<dynamic>)
             .map((r) => ((r as Map<String, dynamic>)['page_number'] as num).toInt())
             .toSet();
-        await _db.pruneDeletedPages(bookId, validNumbers);
+        prunedCount = await _db.pruneDeletedPages(bookId, validNumbers);
       }
     }
 
-    return totalSynced;
+    return totalSynced + prunedCount;
   }
 
   /// Incrementally pulls updated `word_meanings` entries since last sync,
@@ -287,6 +303,7 @@ class SupabaseSyncService {
 
       final rows = await query
           .order('updated_at', ascending: true)
+          .order('id', ascending: true)
           .range(offset, offset + batchSize - 1);
 
       final list = rows as List<dynamic>;
@@ -569,7 +586,7 @@ class SupabaseSyncService {
   /// bilingual Urdu/Hindi fonts, themes, and 3-level offline lookup popup even
   /// before connecting a Supabase project.
   Future<BookModel> loadOfflineSampleBook() async {
-    const sampleBookId = '00000000-0000-4000-8000-000000000001';
+    const sampleBookId = offlineSampleBookId;
     final now = DateTime.now().toUtc();
     final payload = JsonImportValidator.validateAndParse(
       JsonImportValidator.sampleImportJson,

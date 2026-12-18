@@ -3,9 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/config/app_config.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
-import 'package:msm_books/features/auth/auth_providers.dart';
 import 'package:msm_books/features/creator/creator_dashboard_screen.dart';
 import 'package:msm_books/features/library/library_providers.dart';
+import 'package:msm_books/features/library/offline_glossary_screen.dart';
 import 'package:msm_books/features/library/public_library_screen.dart';
 
 class MsmBooksApp extends ConsumerStatefulWidget {
@@ -21,7 +21,7 @@ class _MsmBooksAppState extends ConsumerState<MsmBooksApp> {
     super.initState();
     Future.microtask(() {
       if (AppConfig.isSupabaseConfigured) {
-        ref.read(syncStatusProvider.notifier).syncLibrary();
+        ref.read(syncStatusProvider.notifier).syncLibrary(silent: true);
       }
     });
   }
@@ -31,7 +31,7 @@ class _MsmBooksAppState extends ConsumerState<MsmBooksApp> {
     return MaterialApp(
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
+      theme: AppTheme.dark(),
       home: const MsmBooksHomeShell(),
     );
   }
@@ -49,10 +49,13 @@ class _MsmBooksHomeShellState extends ConsumerState<MsmBooksHomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final authUser = ref.watch(authUserProvider).valueOrNull;
-    final screens = const [
-      PublicLibraryScreen(),
-      CreatorDashboardScreen(),
+    final palette = AppPalette.of(context);
+    final screens = [
+      PublicLibraryScreen(
+        onOpenCreatorTab: () => setState(() => _selectedIndex = 1),
+      ),
+      const CreatorDashboardScreen(),
+      const OfflineGlossaryScreen(),
     ];
 
     return LayoutBuilder(
@@ -64,29 +67,36 @@ class _MsmBooksHomeShellState extends ConsumerState<MsmBooksHomeShell> {
             body: Row(
               children: [
                 NavigationRail(
-                  selectedIndex: _selectedIndex,
+                  selectedIndex: _selectedIndex < 2 ? _selectedIndex : null,
                   onDestinationSelected: (idx) =>
                       setState(() => _selectedIndex = idx),
                   labelType: NavigationRailLabelType.all,
                   leading: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(
-                            Icons.auto_stories_rounded,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onPrimaryContainer,
-                          ),
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [palette.spineStart, palette.spineEnd],
                         ),
-                      ],
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: palette.goldAccent.withValues(alpha: 0.55),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: palette.goldAccent.withValues(alpha: 0.14),
+                            blurRadius: 14,
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        Icons.auto_stories_rounded,
+                        color: palette.goldAccent,
+                      ),
                     ),
                   ),
                   destinations: const [
@@ -101,22 +111,54 @@ class _MsmBooksHomeShellState extends ConsumerState<MsmBooksHomeShell> {
                       label: Text('My Drafts'),
                     ),
                   ],
+                  // Offline Glossary pinned at the bottom of the rail
                   trailing: Expanded(
                     child: Align(
                       alignment: Alignment.bottomCenter,
                       child: Padding(
-                        padding: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.only(bottom: 18),
                         child: Tooltip(
-                          message: authUser != null
-                              ? (authUser.email ?? 'Signed in with Google')
-                              : 'Creator Google Sign-In',
-                          child: IconButton(
-                            onPressed: () =>
-                                setState(() => _selectedIndex = 1),
-                            icon: Icon(
-                              authUser != null
-                                  ? Icons.verified_user_rounded
-                                  : Icons.account_circle_outlined,
+                          message: 'Offline Glossary',
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => setState(() => _selectedIndex = 2),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _selectedIndex == 2
+                                    ? palette.draftBg
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _selectedIndex == 2
+                                        ? Icons.auto_stories_rounded
+                                        : Icons.auto_stories_outlined,
+                                    color: _selectedIndex == 2
+                                        ? palette.goldAccent
+                                        : palette.mutedInk,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Glossary',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: _selectedIndex == 2
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: _selectedIndex == 2
+                                          ? palette.goldAccent
+                                          : palette.mutedInk,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -155,6 +197,11 @@ class _MsmBooksHomeShellState extends ConsumerState<MsmBooksHomeShell> {
                 icon: Icon(Icons.edit_note_outlined),
                 selectedIcon: Icon(Icons.edit_note_rounded),
                 label: 'My Drafts',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.auto_stories_outlined),
+                selectedIcon: Icon(Icons.auto_stories_rounded),
+                label: 'Glossary',
               ),
             ],
           ),

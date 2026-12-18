@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
+import 'package:msm_books/core/theme/app_theme.dart';
 import 'package:msm_books/core/utils/gemini_prompt_builder.dart';
+import 'package:msm_books/core/widgets/glass_card.dart';
 import 'package:msm_books/core/utils/json_import_validator.dart';
 import 'package:msm_books/data/local/app_database.dart';
 import 'package:msm_books/data/models/book_model.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
 import 'package:msm_books/features/creator/creator_providers.dart';
-import 'package:msm_books/features/library/library_providers.dart';
 import 'package:msm_books/features/reader/reader_providers.dart';
 import 'package:msm_books/features/reader/reader_screen.dart';
 
@@ -52,9 +53,12 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
     if (!sync.isCloudEnabled) return;
     if (mounted) setState(() => _syncingPages = true);
     try {
-      await sync.syncBookPages(widget.bookId);
-      ref.invalidate(maxPageNumberProvider(widget.bookId));
-      ref.invalidate(orderedPageNumbersProvider(widget.bookId));
+      final pagesChanged = await sync.syncBookPages(widget.bookId);
+      if (mounted && pagesChanged > 0) {
+        ref.invalidate(maxPageNumberProvider(widget.bookId));
+        ref.invalidate(orderedPageNumbersProvider(widget.bookId));
+        ref.invalidate(pageContentProvider);
+      }
     } catch (_) {
       // Keep local view functional offline.
     } finally {
@@ -125,7 +129,7 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
 
       ref.invalidate(maxPageNumberProvider(widget.bookId));
       ref.invalidate(orderedPageNumbersProvider(widget.bookId));
-      ref.invalidate(glossaryCountProvider);
+      ref.invalidate(pageContentProvider);
 
       if (!mounted) return;
       setState(() {
@@ -274,95 +278,97 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
           ),
         ],
       ),
-      body: LayoutBuilder(
-        builder: (ctx, constraints) {
-          final isWide = constraints.maxWidth >= 920;
-          final importPane = _ImportWorkflowPane(
-            maxPage: maxPage,
-            startPageController: _startPageController,
-            onStartPageChanged: () => _startPageEditedByUser = true,
-            onCopyPrompt: () => _copyGeminiPrompt(_resolveStartPage(maxPage)),
-            jsonController: _jsonController,
-            onPasteJson: _pasteFromClipboard,
-            onLoadSampleJson: () {
-              _jsonController.text = JsonImportValidator.sampleImportJson;
-              _validateJson();
-            },
-            onClearJson: () {
-              _jsonController.clear();
-              setState(() {
-                _validatedPayload = null;
-                _validationErrors = const [];
-              });
-            },
-            onValidate: _validateJson,
-            onImport: _importValidatedJson,
-            validatedPayload: _validatedPayload,
-            validationErrors: _validationErrors,
-            existingPageNumbers: existingPageNumbers,
-            importing: _importing,
-          );
-
-          final pagesPane = _ExistingPagesPane(
-            summariesAsync: summariesAsync,
-            onOpenPage: (pageNo) {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => ReaderScreen(
-                    bookId: widget.bookId,
-                    initialPageNumber: pageNo,
-                  ),
-                ),
-              );
-            },
-            onDeletePage: _deletePage,
-          );
-
-          if (isWide) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  flex: 6,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(18),
-                    child: importPane,
-                  ),
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(
-                  flex: 4,
-                  child: pagesPane,
-                ),
-              ],
+      body: PremiumBackdrop(
+        child: LayoutBuilder(
+          builder: (ctx, constraints) {
+            final isWide = constraints.maxWidth >= 920;
+            final importPane = _ImportWorkflowPane(
+              maxPage: maxPage,
+              startPageController: _startPageController,
+              onStartPageChanged: () => _startPageEditedByUser = true,
+              onCopyPrompt: () => _copyGeminiPrompt(_resolveStartPage(maxPage)),
+              jsonController: _jsonController,
+              onPasteJson: _pasteFromClipboard,
+              onLoadSampleJson: () {
+                _jsonController.text = JsonImportValidator.sampleImportJson;
+                _validateJson();
+              },
+              onClearJson: () {
+                _jsonController.clear();
+                setState(() {
+                  _validatedPayload = null;
+                  _validationErrors = const [];
+                });
+              },
+              onValidate: _validateJson,
+              onImport: _importValidatedJson,
+              validatedPayload: _validatedPayload,
+              validationErrors: _validationErrors,
+              existingPageNumbers: existingPageNumbers,
+              importing: _importing,
             );
-          }
 
-          return DefaultTabController(
-            length: 2,
-            child: Column(
-              children: [
-                TabBar(
-                  tabs: [
-                    const Tab(text: 'Add Pages (JSON)'),
-                    Tab(text: 'Pages (${existingPageNumbers.length})'),
-                  ],
-                ),
-                Expanded(
-                  child: TabBarView(
-                    children: [
-                      SingleChildScrollView(
-                        padding: const EdgeInsets.all(16),
-                        child: importPane,
-                      ),
-                      pagesPane,
+            final pagesPane = _ExistingPagesPane(
+              summariesAsync: summariesAsync,
+              onOpenPage: (pageNo) {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ReaderScreen(
+                      bookId: widget.bookId,
+                      initialPageNumber: pageNo,
+                    ),
+                  ),
+                );
+              },
+              onDeletePage: _deletePage,
+            );
+
+            if (isWide) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    flex: 6,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(18),
+                      child: importPane,
+                    ),
+                  ),
+                  const VerticalDivider(width: 1),
+                  Expanded(
+                    flex: 4,
+                    child: pagesPane,
+                  ),
+                ],
+              );
+            }
+
+            return DefaultTabController(
+              length: 2,
+              child: Column(
+                children: [
+                  TabBar(
+                    tabs: [
+                      const Tab(text: 'Add Pages (JSON)'),
+                      Tab(text: 'Pages (${existingPageNumbers.length})'),
                     ],
                   ),
-                ),
-              ],
-            ),
-          );
-        },
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        SingleChildScrollView(
+                          padding: const EdgeInsets.all(16),
+                          child: importPane,
+                        ),
+                        pagesPane,
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -408,73 +414,70 @@ class _ImportWorkflowPane extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.auto_awesome_rounded,
-                        color: theme.colorScheme.primary),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '1. Copy Universal Gemini Prompt',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+        GlassCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.auto_awesome_rounded,
+                      color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '1. Copy Universal Gemini Prompt',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Last synced page: $maxPage. Prompt omits book_title so imported pages attach directly to this book\'s ID, and instructs Gemini to run the 2-step clarity check before outputting JSON.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
                   ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Last synced page: $maxPage. Prompt omits book_title so imported pages attach directly to this book\'s ID, and instructs Gemini to run the 2-step clarity check before outputting JSON.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 130,
-                      child: TextField(
-                        controller: startPageController,
-                        keyboardType: TextInputType.number,
-                        onChanged: (_) => onStartPageChanged(),
-                        decoration: const InputDecoration(
-                          labelText: 'Start Page #',
-                          isDense: true,
-                        ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  SizedBox(
+                    width: 130,
+                    child: TextField(
+                      controller: startPageController,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => onStartPageChanged(),
+                      decoration: const InputDecoration(
+                        labelText: 'Start Page #',
+                        isDense: true,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: SizedBox(
-                        height: 44,
-                        child: FilledButton.icon(
-                          onPressed: onCopyPrompt,
-                          icon: const Icon(Icons.copy_all_rounded, size: 18),
-                          label: const Text('Copy Gemini Prompt'),
-                        ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SizedBox(
+                      height: 44,
+                      child: FilledButton.icon(
+                        onPressed: onCopyPrompt,
+                        icon: const Icon(Icons.copy_all_rounded, size: 18),
+                        label: const Text('Copy Gemini Prompt'),
                       ),
                     ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 14),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+        GlassCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
                 Text(
                   '2. Paste & Validate Gemini JSON',
                   style: theme.textTheme.titleMedium?.copyWith(
@@ -594,7 +597,6 @@ class _ImportWorkflowPane extends StatelessWidget {
                   ),
                 ],
               ],
-            ),
           ),
         ),
       ],
@@ -613,6 +615,7 @@ class _ValidatedPreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final updateCount = payload.pages
         .where((p) => existingPageNumbers.contains(p.pageNumber))
         .length;
@@ -623,23 +626,25 @@ class _ValidatedPreviewCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFE7F5EE),
+        color: palette.successBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFB7DEC9)),
+        border: Border.all(
+          color: palette.emeraldAccent.withValues(alpha: 0.35),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.check_circle_rounded,
-                  color: Color(0xFF1A5D3B), size: 18),
-              SizedBox(width: 8),
+                  color: palette.successFg, size: 18),
+              const SizedBox(width: 8),
               Text(
                 'Valid JSON Ready to Import',
                 style: TextStyle(
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF1A5D3B),
+                  color: palette.successFg,
                 ),
               ),
             ],
@@ -647,12 +652,12 @@ class _ValidatedPreviewCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             'Pages (${pageList.join(", ")}): $newCount new, $updateCount updates • ${payload.totalLines} lines total',
-            style: const TextStyle(fontSize: 13, color: Color(0xFF164A30)),
+            style: TextStyle(fontSize: 13, color: palette.successFg),
           ),
           const SizedBox(height: 4),
           Text(
             'Glossary: ${payload.glossary.length} normalized entries ready for UPSERT + Set merge',
-            style: const TextStyle(fontSize: 13, color: Color(0xFF164A30)),
+            style: TextStyle(fontSize: 13, color: palette.successFg),
           ),
         ],
       ),
@@ -694,7 +699,9 @@ class _ExistingPagesPane extends StatelessWidget {
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (ctx, index) {
             final item = summaries[index];
-            return Card(
+            return GlassCard(
+              borderRadius: 16,
+              blurSigma: 12,
               child: ListTile(
                 onTap: () => onOpenPage(item.pageNumber),
                 leading: CircleAvatar(
