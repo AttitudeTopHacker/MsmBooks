@@ -1,0 +1,206 @@
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:msm_books/core/utils/gemini_prompt_builder.dart';
+import 'package:msm_books/core/utils/hindi_word_normalizer.dart';
+import 'package:msm_books/core/utils/json_import_validator.dart';
+import 'package:msm_books/data/local/app_database.dart';
+import 'package:msm_books/data/models/book_model.dart';
+import 'package:msm_books/data/models/page_model.dart';
+import 'package:msm_books/data/models/word_meaning_model.dart';
+
+void main() {
+  group('HindiWordNormalizer', () {
+    test('normalizes precomposed and combining nukta forms identically', () {
+      // Precomposed ख़ = \u0959, decomposed = ख + \u093C
+      const precomposed = '\u0959ामोश';
+      const decomposed = 'ख\u093Cामोश';
+      const plain = 'खामोश';
+
+      expect(HindiWordNormalizer.normalizeToSearchKey(precomposed), plain);
+      expect(HindiWordNormalizer.normalizeToSearchKey(decomposed), plain);
+      expect(HindiWordNormalizer.normalizeToSearchKey('“ज़िंदगी,”'), 'जिंदगी');
+      expect(HindiWordNormalizer.normalizeToSearchKey('क़लम।'), 'कलम');
+      expect(HindiWordNormalizer.normalizeToSearchKey('ग़म?'), 'गम');
+      expect(HindiWordNormalizer.normalizeToSearchKey('फ़र्ज़!'), 'फर्ज');
+    });
+
+    test('detects phrases and merges related words without duplicates', () {
+      expect(HindiWordNormalizer.isPhrase('बूँदा बांदी'), isTrue);
+      expect(HindiWordNormalizer.isPhrase('ख़ामोश'), isFalse);
+
+      final merged = HindiWordNormalizer.mergeRelatedWords(
+        ['शांत', 'चुपचाप'],
+        ['चुपचाप', 'सन्नाटा', '  '],
+      );
+      expect(merged, ['शांत', 'चुपचाप', 'सन्नाटा']);
+    });
+  });
+
+  group('JsonImportValidator', () {
+    test('parses fenced JSON and deduplicates glossary variants', () {
+      const fenced = '''```json
+{
+  "pages": [
+    {
+      "page_number": 2,
+      "lines": [
+        {"line_no": 1, "urdu": "آج موسم اچھا ہے۔", "hindi": "आज मौसम अच्छा है।"}
+      ]
+    }
+  ],
+  "glossary": [
+    {"word": "ख़ामोश", "related_words": ["शांत", "चुपचाप"]},
+    {"word": "खामोश", "related_words": ["चुपचाप", "सन्नाटा"]}
+  ]
+}
+```''';
+
+      final parsed = JsonImportValidator.validateAndParse(fenced);
+      expect(parsed.pages.length, 1);
+      expect(parsed.pages.first.pageNumber, 2);
+      expect(parsed.glossary.length, 1);
+      expect(parsed.glossary.first.searchKey, 'खामोश');
+      expect(parsed.glossary.first.relatedWords, ['शांत', 'चुपचाप', 'सन्नाटा']);
+    });
+
+    test('rejects invalid page numbers, duplicates, and empty related words',
+        () {
+      const invalid = '''{
+        "pages": [
+          {"page_number": 0, "lines": []},
+          {"page_number": 1, "lines": [{"line_no": 1, "urdu": "x", "hindi": ""}]},
+          {"page_number": 1, "lines": [{"line_no": 1, "urdu": "x", "hindi": "y"}]}
+        ],
+        "glossary": [
+          {"word": "ख़ामोश", "related_words": []}
+        ]
+      }''';
+
+      expect(
+        () => JsonImportValidator.validateAndParse(invalid),
+        throwsA(isA<JsonImportValidationException>()),
+      );
+    });
+  });
+
+  group('GeminiPromptBuilder', () {
+    test('injects startPage and omits book_title', () {
+      final prompt = GeminiPromptBuilder.buildPrompt(startPage: 47);
+      expect(prompt.contains('"page_number": 47'), isTrue);
+      expect(prompt.contains('book_title'), isFalse);
+      expect(prompt.contains('STEP 1'), isTrue);
+      expect(prompt.contains('STEP 2'), isTrue);
+    });
+  });
+
+  group('AppDatabase & 3-Level Word Lookup', () {
+    late AppDatabase db;
+
+    setUp(() {
+      db = AppDatabase(NativeDatabase.memory());
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    test('only published books appear in watchPublishedBooks', () async {
+      final now = DateTime.now().toUtc();
+      await db.upsertBooks([
+        BooksCompanion.insert(
+          id: 'b-draft',
+          ownerId: 'user-1',
+          titleHindi: 'ड्राफ़्ट किताब',
+          status: const Value('draft'),
+          totalPages: const Value(1),
+          createdAt: now,
+          updatedAt: now,
+        ),
+        BooksCompanion.insert(
+          id: 'b-pub',
+          ownerId: 'user-1',
+          titleHindi: 'पब्लिश्ड किताब',
+          status: const Value('published'),
+          totalPages: const Value(2),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      ]);
+
+      final published = await db.watchPublishedBooks().first;
+      expect(published.length, 1);
+      expect(published.first.id, 'b-pub');
+      expect(published.first.status, BookStatus.published);
+
+      final owned = await db.watchBooksByOwner('user-1').first;
+      expect(owned.length, 2);
+    });
+
+    test('3-level lookup prioritizes 2-word phrases, exact match, then normalized',
+        () async {
+      await db.upsertSingleWordMeaning(
+        word: 'बूँदा बांदी',
+        relatedWords: ['हल्की बारिश', 'फुहार'],
+      );
+      await db.upsertSingleWordMeaning(
+        word: 'बे चैनी',
+        relatedWords: ['घबराहट', 'अधीरता'],
+      );
+      await db.upsertSingleWordMeaning(
+        word: 'ख़ामोश',
+        relatedWords: ['शांत', 'चुपचाप'],
+      );
+
+      // Level 1a: current + next
+      final phraseForward = await db.lookupWord3Level(
+        currentToken: 'बूँदा',
+        prevToken: 'हल्की',
+        nextToken: 'बांदी',
+      );
+      expect(phraseForward.found, isTrue);
+      expect(phraseForward.entry!.word, 'बूँदा बांदी');
+      expect(phraseForward.matchLevel, WordMatchLevel.phraseExact);
+
+      // Level 1b: prev + current
+      final phraseBackward = await db.lookupWord3Level(
+        currentToken: 'चैनी',
+        prevToken: 'बे',
+        nextToken: 'थी।',
+      );
+      expect(phraseBackward.found, isTrue);
+      expect(phraseBackward.entry!.word, 'बे चैनी');
+      expect(phraseBackward.matchLevel, WordMatchLevel.phraseExact);
+
+      // Level 2: Exact single word
+      final exact = await db.lookupWord3Level(
+        currentToken: 'ख़ामोश',
+        prevToken: 'एक',
+        nextToken: 'शाम',
+      );
+      expect(exact.found, isTrue);
+      expect(exact.matchLevel, WordMatchLevel.wordExact);
+
+      // Level 3: Normalized nukta-free + punctuation stripped
+      final normalized = await db.lookupWord3Level(
+        currentToken: '“खामोश,”',
+        prevToken: 'एक',
+        nextToken: 'शाम',
+      );
+      expect(normalized.found, isTrue);
+      expect(normalized.entry!.word, 'ख़ामोश');
+      expect(normalized.matchLevel, WordMatchLevel.wordNormalized);
+
+      // Batch hint keys
+      final hintKeys = await db.findExistingSearchKeysForLines(const [
+        BookLine(
+          lineNo: 1,
+          urdu: 'test',
+          hindi: 'हल्की बूँदा बांदी में खामोश शाम।',
+        ),
+      ]);
+      expect(hintKeys.contains('बूँदा बांदी'), isTrue);
+      expect(hintKeys.contains('खामोश'), isTrue);
+    });
+  });
+}
