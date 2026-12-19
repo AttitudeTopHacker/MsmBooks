@@ -11,6 +11,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE IF NOT EXISTS public.books (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   owner_id UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  owner_name TEXT,
   title_urdu TEXT,
   title_hindi TEXT NOT NULL CHECK (char_length(trim(title_hindi)) > 0),
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
@@ -18,6 +19,40 @@ CREATE TABLE IF NOT EXISTS public.books (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.books
+  ADD COLUMN IF NOT EXISTS owner_name TEXT;
+
+CREATE OR REPLACE FUNCTION public.populate_book_owner_name()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  resolved_name TEXT;
+BEGIN
+  IF NEW.owner_name IS NULL OR char_length(trim(NEW.owner_name)) = 0 THEN
+    SELECT COALESCE(
+      NULLIF(trim(raw_user_meta_data ->> 'full_name'), ''),
+      NULLIF(trim(raw_user_meta_data ->> 'name'), ''),
+      NULLIF(split_part(email, '@', 1), '')
+    )
+    INTO resolved_name
+    FROM auth.users
+    WHERE id = NEW.owner_id;
+
+    NEW.owner_name := resolved_name;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_books_populate_owner_name ON public.books;
+CREATE TRIGGER trg_books_populate_owner_name
+BEFORE INSERT OR UPDATE ON public.books
+FOR EACH ROW
+EXECUTE FUNCTION public.populate_book_owner_name();
 
 CREATE INDEX IF NOT EXISTS idx_books_status_updated_at
   ON public.books (status, updated_at DESC);

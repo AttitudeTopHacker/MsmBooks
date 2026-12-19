@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -133,6 +134,7 @@ void main() {
             final created = {
               'id': 'book-${remoteBooks.length + 1}',
               'owner_id': body['owner_id'] ?? 'user-1',
+              'owner_name': body['owner_name'],
               'title_urdu': body['title_urdu'],
               'title_hindi': body['title_hindi'],
               'status': body['status'] ?? 'draft',
@@ -312,7 +314,7 @@ void main() {
       await db.close();
     });
 
-    test('silent offline startup preserves cached & sample books without errors',
+    test('silent offline startup preserves cached books and glossary without errors',
         () async {
       simulateServerDown = true;
       final client = SupabaseClient(
@@ -323,7 +325,24 @@ void main() {
       addTearDown(client.dispose);
 
       final sync = SupabaseSyncService(db, client);
-      await sync.loadOfflineSampleBook();
+      final now = DateTime.now().toUtc();
+      await db.upsertBooks([
+        BooksCompanion.insert(
+          id: 'cached-book-1',
+          ownerId: 'user-1',
+          ownerName: const Value('Mohd Salman (Movin)'),
+          titleHindi: 'सर्दियों की शाम',
+          status: const Value('published'),
+          totalPages: const Value(1),
+          createdAt: now,
+          updatedAt: now,
+          pendingSync: const Value(false),
+        ),
+      ]);
+      await db.upsertSingleWordMeaning(
+        word: 'ख़ामोश',
+        relatedWords: ['शांत'],
+      );
 
       final container = ProviderContainer(
         overrides: [
@@ -347,7 +366,7 @@ void main() {
 
       final books = await db.watchPublishedBooks().first;
       expect(books.length, 1);
-      expect(books.first.pendingSync, isTrue);
+      expect(books.first.ownerName, 'Mohd Salman (Movin)');
 
       final glossaryCount = await db.watchGlossaryCount().first;
       expect(glossaryCount, greaterThan(0));
@@ -363,13 +382,13 @@ void main() {
       addTearDown(client.dispose);
 
       final sync = SupabaseSyncService(db, client);
-      await sync.loadOfflineSampleBook();
 
       // Seed remote published book + 2 pages + 1 glossary entry
       final now = DateTime.now().toUtc().toIso8601String();
       remoteBooks.add({
         'id': 'remote-book-1',
         'owner_id': 'other-user',
+        'owner_name': 'Mirza Ghalib',
         'title_urdu': 'دیوانِ غالب',
         'title_hindi': 'दीवान-ए-ग़ालिब',
         'status': 'published',
@@ -411,12 +430,16 @@ void main() {
       expect(initialSummary.pagesSynced, 2);
       expect(initialSummary.glossarySynced, 1);
 
-      // Sample offline book (pendingSync=true) + remote published book coexist
+      // Remote published book synced with ownerName & pages
       final published = await db.watchPublishedBooks().first;
-      expect(published.length, 2);
+      expect(published.length, 1);
       expect(
         published.firstWhere((b) => b.id == 'remote-book-1').cachedPagesCount,
         2,
+      );
+      expect(
+        published.firstWhere((b) => b.id == 'remote-book-1').ownerName,
+        'Mirza Ghalib',
       );
 
       // Verify deterministic tie-breaker order=updated_at.asc.nullslast,id.asc.nullslast
@@ -475,11 +498,12 @@ void main() {
         isTrue,
       );
 
-      // Verify creator book creation + JSON import + publish pipeline
+      // Verify creator book creation populates ownerName + JSON import + publish pipeline
       final createdBook = await sync.createBook(
         titleHindi: 'नई किताब',
         titleUrdu: 'نئی کتاب',
       );
+      expect(createdBook.ownerName, 'Creator User');
       final payload = JsonImportValidator.validateAndParse('''
       {
         "pages": [
@@ -520,15 +544,50 @@ void main() {
       expect(updatedLocal?.titleHindi, 'संशोधित किताब');
       expect(updatedLocal?.titleUrdu, 'ترمیم شدہ کتاب');
 
-      // Verify remote delete reconciliation removes deleted remote books while keeping offline sample book
+      // Verify remote delete reconciliation removes deleted remote books while keeping owner's book
       remoteBooks.removeWhere((b) => b['id'] == 'remote-book-1');
       await sync.syncBooks();
       final afterRemoteDelete = await db.watchPublishedBooks().first;
       expect(afterRemoteDelete.any((b) => b.id == 'remote-book-1'), isFalse);
       expect(
-        afterRemoteDelete.any((b) => b.id == SupabaseSyncService.offlineSampleBookId),
+        afterRemoteDelete.any((b) => b.id == createdBook.id),
         isTrue,
       );
+
+      final progressEvents = <UploadProgress>[];
+      final batchPages = [
+        for (var p = 2; p <= 18; p++)
+          {
+            'page_number': p,
+            'lines': [
+              {'line_no': 1, 'urdu': 'سطر $p', 'hindi': 'पंक्ति $p'},
+            ],
+          },
+      ];
+      final batchPayload = JsonImportValidator.validateAndParse(
+        jsonEncode({'pages': batchPages, 'glossary': const []}),
+      );
+      final batchRes = await sync.importPagesAndGlossary(
+        bookId: createdBook.id,
+        payload: batchPayload,
+        onProgress: progressEvents.add,
+      );
+      expect(batchRes.pagesImported, 17);
+      expect(progressEvents.length, greaterThanOrEqualTo(5));
+      expect(
+        progressEvents.any(
+          (e) => e.stage == 'Uploading Pages' && e.detail.contains('Batch 2/2'),
+        ),
+        isTrue,
+      );
+      expect(progressEvents.last.fraction, 1.0);
+      expect(progressEvents.last.stage, 'Upload Complete');
+      for (var i = 1; i < progressEvents.length; i++) {
+        expect(
+          progressEvents[i].fraction,
+          greaterThanOrEqualTo(progressEvents[i - 1].fraction),
+        );
+      }
 
       // Verify explicit owner book deletion (deleteBook -> Supabase DELETE + local SQLite + metadata cleanup)
       await sync.deleteBook(createdBook.id);

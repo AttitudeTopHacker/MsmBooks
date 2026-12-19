@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
+import 'package:msm_books/core/widgets/app_error_page.dart';
 import 'package:msm_books/core/widgets/glass_card.dart';
+import 'package:msm_books/core/widgets/shimmer.dart';
 import 'package:msm_books/data/models/book_model.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
 import 'package:msm_books/features/auth/google_sign_in_sheet.dart';
 import 'package:msm_books/features/creator/book_editor_screen.dart';
+import 'package:msm_books/features/creator/book_title_dialog.dart';
 import 'package:msm_books/features/creator/creator_providers.dart';
 import 'package:msm_books/features/library/library_providers.dart';
 import 'package:msm_books/features/reader/reader_screen.dart';
@@ -22,88 +25,34 @@ class CreatorDashboardScreen extends ConsumerStatefulWidget {
 class _CreatorDashboardScreenState
     extends ConsumerState<CreatorDashboardScreen> {
   bool _busy = false;
+  String? _busyStage;
+  String? _busyDetail;
+  double? _busyProgress;
+
+  void _setBusy(String? stage, {String? detail, double? progress}) {
+    setState(() {
+      _busy = stage != null;
+      _busyStage = stage;
+      _busyDetail = detail;
+      _busyProgress = progress;
+    });
+  }
 
   Future<void> _showCreateOrEditBookDialog({BookModel? existing}) async {
-    final hindiController =
-        TextEditingController(text: existing?.titleHindi ?? '');
-    final urduController =
-        TextEditingController(text: existing?.titleUrdu ?? '');
-    final formKey = GlobalKey<FormState>();
+    final result = await showBookTitleDialog(context, existing: existing);
+    if (result == null || !mounted) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(existing == null ? 'Create New Book' : 'Edit Book Title'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: hindiController,
-                  autofocus: true,
-                  style: const TextStyle(
-                    fontFamily: AppConstants.hindiFontFamily,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Hindi / Display Title *',
-                    hintText: 'उदा: दीवान-ए-ग़ालिब',
-                  ),
-                  validator: (val) => (val == null || val.trim().isEmpty)
-                      ? 'Hindi title is required'
-                      : null,
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  controller: urduController,
-                  textDirection: TextDirection.rtl,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontFamily: AppConstants.urduFontFamily,
-                    height: 1.8,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Urdu Title (Optional)',
-                    hintText: 'دیوانِ غالب',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState?.validate() ?? false) {
-                Navigator.of(ctx).pop(true);
-              }
-            },
-            child: Text(existing == null ? 'Create Draft' : 'Save'),
-          ),
-        ],
-      ),
+    _setBusy(
+      existing == null ? 'Creating Book Draft...' : 'Updating Book Title...',
+      detail: 'Saving metadata to Supabase & local storage',
+      progress: 0.45,
     );
-
-    final titleHindi = hindiController.text.trim();
-    final titleUrdu = urduController.text.trim();
-    hindiController.dispose();
-    urduController.dispose();
-
-    if (confirmed != true || !mounted) return;
-
-    setState(() => _busy = true);
     try {
       final sync = ref.read(syncServiceProvider);
       if (existing == null) {
         final created = await sync.createBook(
-          titleHindi: titleHindi,
-          titleUrdu: titleUrdu,
+          titleHindi: result.titleHindi,
+          titleUrdu: result.titleUrdu,
         );
         if (!mounted) return;
         Navigator.of(context).push(
@@ -114,28 +63,32 @@ class _CreatorDashboardScreenState
       } else {
         await sync.updateBookMetadata(
           bookId: existing.id,
-          titleHindi: titleHindi,
-          titleUrdu: titleUrdu,
+          titleHindi: result.titleHindi,
+          titleUrdu: result.titleUrdu,
         );
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Updated "$titleHindi".')),
+          SnackBar(content: Text('Updated "${result.titleHindi}".')),
         );
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Action failed: $e')),
-      );
+      await presentOperationError(context, e);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) _setBusy(null);
     }
   }
 
   Future<void> _toggleBookStatus(BookModel book) async {
     final targetStatus =
         book.isPublished ? BookStatus.draft : BookStatus.published;
-    setState(() => _busy = true);
+    _setBusy(
+      targetStatus == BookStatus.published
+          ? 'Publishing "${book.titleHindi}"...'
+          : 'Moving "${book.titleHindi}" to Drafts...',
+      detail: 'Syncing visibility status with Supabase',
+      progress: 0.55,
+    );
     try {
       await ref.read(syncServiceProvider).updateBookStatus(
             bookId: book.id,
@@ -153,17 +106,20 @@ class _CreatorDashboardScreenState
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to update status: $e')),
+      await presentOperationError(
+        context,
+        e,
+        onRetry: () => _toggleBookStatus(book),
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) _setBusy(null);
     }
   }
 
   Future<void> _confirmDeleteBook(BookModel book) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Book?'),
         content: Text(
@@ -187,7 +143,11 @@ class _CreatorDashboardScreenState
     );
     if (confirmed != true || !mounted) return;
 
-    setState(() => _busy = true);
+    _setBusy(
+      'Deleting "${book.titleHindi}"...',
+      detail: 'Removing book & pages from Supabase and SQLite',
+      progress: 0.6,
+    );
     try {
       await ref.read(syncServiceProvider).deleteBook(book.id);
       if (!mounted) return;
@@ -196,11 +156,9 @@ class _CreatorDashboardScreenState
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Delete failed: $e')),
-      );
+      await presentOperationError(context, e);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) _setBusy(null);
     }
   }
 
@@ -213,145 +171,308 @@ class _CreatorDashboardScreenState
 
     if (user == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('My Books / Drafts')),
-        body: const PremiumBackdrop(child: GoogleSignInCard()),
+        body: PremiumBackdrop(
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                _CreatorFloatingHeader(
+                  subtitle: 'Sign in with Google to create & publish books',
+                  busy: _busy,
+                ),
+                const Expanded(child: GoogleSignInCard()),
+              ],
+            ),
+          ),
+        ),
       );
     }
 
     final myBooksAsync = ref.watch(myBooksProvider);
+    final syncState = ref.watch(syncStatusProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'My Books / Drafts',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-            Text(
-              user.displayName ?? user.email ?? 'Signed in with Google',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Sync My Books',
-            onPressed: _busy
-                ? null
-                : () => ref.read(syncStatusProvider.notifier).syncLibrary(),
-            icon: const Icon(Icons.sync_rounded),
-          ),
-          TextButton.icon(
-            onPressed: _busy
-                ? null
-                : () =>
-                    ref.read(authActionControllerProvider.notifier).signOut(),
-            icon: const Icon(Icons.logout_rounded, size: 18),
-            label: const Text('Sign Out'),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _busy ? null : () => _showCreateOrEditBookDialog(),
         icon: const Icon(Icons.add_rounded),
         label: const Text('New Book'),
       ),
       body: PremiumBackdrop(
-        child: Column(
-          children: [
-            if (_busy) const LinearProgressIndicator(minHeight: 2),
-            Expanded(
-              child: myBooksAsync.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (err, _) => Center(child: Text('Error: $err')),
-                data: (books) {
-                  if (books.isEmpty) {
-                    return Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 440),
-                        child: GlassCard(
-                          margin: const EdgeInsets.all(24),
-                          padding: const EdgeInsets.all(28),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.edit_note_rounded,
-                                size: 56,
-                                color: palette.goldAccent,
-                              ),
-                              const SizedBox(height: 14),
-                              Text(
-                                'No books created yet',
-                                style: theme.textTheme.titleLarge?.copyWith(
-                                  fontWeight: FontWeight.w700,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              _CreatorFloatingHeader(
+                subtitle:
+                    user.displayName ?? user.email ?? 'Signed in with Google',
+                busy: _busy,
+                onSync: () =>
+                    ref.read(syncStatusProvider.notifier).syncLibrary(),
+                onSignOut: () =>
+                    ref.read(authActionControllerProvider.notifier).signOut(),
+              ),
+              if (_busyStage != null)
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1120),
+                    child: UploadProgressCard(
+                      stage: _busyStage!,
+                      detail: _busyDetail,
+                      fraction: _busyProgress,
+                      margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                    ),
+                  ),
+                )
+              else if (syncState.isLoading)
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1120),
+                    child: const UploadProgressCard(
+                      stage: 'Syncing My Books & Drafts...',
+                      detail: 'Refreshing book status and pages from Supabase',
+                      margin: EdgeInsets.fromLTRB(16, 4, 16, 10),
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: myBooksAsync.when(
+                  loading: () => const BookCardShimmerGrid(
+                    cardHeight: 232,
+                    bottomPadding: 92,
+                  ),
+                  error: (err, _) => AppErrorView(
+                    error: err,
+                    onRetry: () => ref.invalidate(myBooksProvider),
+                  ),
+                  data: (books) {
+                    if (books.isEmpty && syncState.isLoading) {
+                      return const BookCardShimmerGrid(
+                        cardHeight: 232,
+                        bottomPadding: 92,
+                      );
+                    }
+                    if (books.isEmpty) {
+                      return Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 460),
+                          child: GlassCard(
+                            margin: const EdgeInsets.all(24),
+                            padding: const EdgeInsets.all(30),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 58,
+                                  height: 58,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        palette.spineStart,
+                                        palette.spineEnd,
+                                      ],
+                                    ),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color: palette.goldAccent
+                                          .withValues(alpha: 0.45),
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.edit_note_rounded,
+                                    size: 30,
+                                    color: palette.goldAccent,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Create a draft book, copy the auto-numbered Gemini prompt, and import verified Urdu-to-Hindi pages.',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: palette.mutedInk,
+                                const SizedBox(height: 16),
+                                Text(
+                                  'No books created yet',
+                                  style: theme.textTheme.titleLarge?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                                textAlign: TextAlign.center,
-                              ),
-                              const SizedBox(height: 20),
-                              FilledButton.icon(
-                                onPressed: () => _showCreateOrEditBookDialog(),
-                                icon: const Icon(Icons.add_rounded),
-                                label: const Text('Create First Book'),
-                              ),
-                            ],
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Create a draft book, copy the auto-numbered Gemini prompt, and import verified Urdu-to-Hindi pages.',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: palette.mutedInk,
+                                    height: 1.45,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 22),
+                                FilledButton.icon(
+                                  onPressed: () =>
+                                      _showCreateOrEditBookDialog(),
+                                  icon: const Icon(Icons.add_rounded),
+                                  label: const Text('Create First Book'),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  }
+                      );
+                    }
 
-                  return Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 960),
-                      child: ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
-                        itemCount: books.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 14),
-                        itemBuilder: (ctx, idx) {
-                          final book = books[idx];
-                          return _CreatorBookCard(
-                            book: book,
-                            onOpenEditor: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      BookEditorScreen(bookId: book.id),
-                                ),
-                              );
-                            },
-                            onPreviewReader: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => ReaderScreen(bookId: book.id),
-                                ),
-                              );
-                            },
-                            onTogglePublish: () => _toggleBookStatus(book),
-                            onEditTitle: () =>
-                                _showCreateOrEditBookDialog(existing: book),
-                            onDelete: () => _confirmDeleteBook(book),
-                          );
-                        },
+                    return LayoutBuilder(
+                      builder: (ctx, constraints) {
+                        final width = constraints.maxWidth;
+                        final crossAxisCount = width >= 1020
+                            ? 3
+                            : width >= 660
+                                ? 2
+                                : 1;
+
+                        return Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1120),
+                            child: GridView.builder(
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 12, 16, 92),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: crossAxisCount,
+                                crossAxisSpacing: 16,
+                                mainAxisSpacing: 16,
+                                mainAxisExtent: 232,
+                              ),
+                              itemCount: books.length,
+                              itemBuilder: (ctx, idx) {
+                                final book = books[idx];
+                                return _CreatorBookCard(
+                                  book: book,
+                                  onOpenEditor: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            BookEditorScreen(bookId: book.id),
+                                      ),
+                                    );
+                                  },
+                                  onPreviewReader: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            ReaderScreen(bookId: book.id),
+                                      ),
+                                    );
+                                  },
+                                  onTogglePublish: () =>
+                                      _toggleBookStatus(book),
+                                  onEditTitle: () =>
+                                      _showCreateOrEditBookDialog(
+                                    existing: book,
+                                  ),
+                                  onDelete: () => _confirmDeleteBook(book),
+                                );
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CreatorFloatingHeader extends StatelessWidget {
+  const _CreatorFloatingHeader({
+    required this.subtitle,
+    required this.busy,
+    this.onSync,
+    this.onSignOut,
+  });
+
+  final String subtitle;
+  final bool busy;
+  final VoidCallback? onSync;
+  final VoidCallback? onSignOut;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = AppPalette.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1120),
+          child: GlassCard(
+            borderRadius: 18,
+            blurSigma: 20,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [palette.spineStart, palette.spineEnd],
+                    ),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                      color: palette.goldAccent.withValues(alpha: 0.50),
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.edit_note_rounded,
+                    size: 20,
+                    color: palette.goldAccent,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'My Books / Drafts',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: palette.mutedInk,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (onSync != null)
+                  IconButton(
+                    tooltip: 'Sync My Books',
+                    onPressed: busy ? null : onSync,
+                    icon: Icon(Icons.sync_rounded, color: palette.emeraldAccent),
+                  ),
+                if (onSignOut != null) ...[
+                  const SizedBox(width: 4),
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : onSignOut,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
                       ),
                     ),
-                  );
-                },
-              ),
+                    icon: const Icon(Icons.logout_rounded, size: 17),
+                    label: const Text('Sign Out'),
+                  ),
+                ],
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -386,6 +507,7 @@ class _CreatorBookCard extends StatelessWidget {
       blurSigma: 22,
       highlighted: isPub,
       highlightColor: isPub ? palette.emeraldAccent : palette.goldAccent,
+      onTap: onOpenEditor,
       padding: const EdgeInsets.all(10),
       child: Container(
         decoration: BoxDecoration(
@@ -402,7 +524,7 @@ class _CreatorBookCard extends StatelessWidget {
             color: Colors.white.withValues(alpha: 0.085),
           ),
         ),
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -435,7 +557,7 @@ class _CreatorBookCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          isPub ? 'Published' : 'Draft (Private)',
+                          isPub ? 'Published' : 'Draft',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -474,95 +596,129 @@ class _CreatorBookCard extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: PopupMenuButton<String>(
+                    tooltip: 'Book actions',
+                    offset: const Offset(0, 6),
+                    padding: const EdgeInsets.all(6),
+                    icon: Icon(
+                      Icons.more_vert_rounded,
+                      size: 20,
+                      color: palette.mutedInk,
+                    ),
                     onSelected: (value) {
+                      if (value == 'read') onPreviewReader();
                       if (value == 'edit') onEditTitle();
                       if (value == 'delete') onDelete();
                     },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: 'edit',
-                        child: Text('Rename Book'),
+                    itemBuilder: (_) => [
+                      buildStyledPopupItem(
+                        value: 'read',
+                        icon: Icons.chrome_reader_mode_outlined,
+                        label: 'Read Book',
+                        accentColor: palette.emeraldAccent,
                       ),
-                      PopupMenuItem(
+                      buildStyledPopupItem(
+                        value: 'edit',
+                        icon: Icons.edit_outlined,
+                        label: 'Update Book',
+                        accentColor: palette.goldAccent,
+                      ),
+                      const PopupMenuDivider(height: 8),
+                      buildStyledPopupItem(
                         value: 'delete',
-                        child: Text('Delete Book'),
+                        icon: Icons.delete_outline_rounded,
+                        label: 'Delete Book',
+                        accentColor: theme.colorScheme.error,
+                        isDestructive: true,
                       ),
                     ],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
+            if (book.titleUrdu != null && book.titleUrdu!.trim().isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.only(right: 2),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    book.titleUrdu!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textDirection: TextDirection.rtl,
+                    style: TextStyle(
+                      fontFamily: AppConstants.urduFontFamily,
+                      fontSize: 16,
+                      height: 1.75,
+                      color: const Color(0xFFF2D28B),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+            ],
             Text(
               book.titleHindi,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleMedium?.copyWith(
                 fontFamily: AppConstants.hindiFontFamily,
                 fontWeight: FontWeight.w700,
+                height: 1.25,
               ),
             ),
-            if (book.titleUrdu != null && book.titleUrdu!.trim().isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  book.titleUrdu!,
-                  textDirection: TextDirection.rtl,
-                  style: TextStyle(
-                    fontFamily: AppConstants.urduFontFamily,
-                    fontSize: 16,
-                    height: 1.75,
-                    color: const Color(0xFFF2D28B),
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 14),
+            const Spacer(),
             Divider(
               color: Colors.white.withValues(alpha: 0.10),
-              height: 16,
+              height: 14,
             ),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
+            Row(
               children: [
-                FilledButton.icon(
-                  onPressed: onOpenEditor,
-                  icon: const Icon(Icons.post_add_rounded, size: 18),
-                  label: const Text('Add / Edit Pages'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onPreviewReader,
-                  icon: const Icon(
-                    Icons.chrome_reader_mode_outlined,
-                    size: 18,
-                  ),
-                  label: const Text('Read'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onEditTitle,
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                  label: const Text('Update Book'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onDelete,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: theme.colorScheme.error,
-                    side: BorderSide(
-                      color: theme.colorScheme.error.withValues(alpha: 0.45),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: onOpenEditor,
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      minimumSize: const Size(0, 36),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.post_add_rounded, size: 16),
+                    label: const Text(
+                      'Add / Edit Pages',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5),
                     ),
                   ),
-                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                  label: const Text('Delete Book'),
                 ),
-                OutlinedButton.icon(
-                  onPressed: onTogglePublish,
-                  icon: Icon(
-                    isPub
-                        ? Icons.visibility_off_outlined
-                        : Icons.publish_rounded,
-                    size: 18,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onTogglePublish,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      minimumSize: const Size(0, 36),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: Icon(
+                      isPub
+                          ? Icons.visibility_off_outlined
+                          : Icons.publish_rounded,
+                      size: 16,
+                    ),
+                    label: Text(
+                      isPub ? 'Move to Draft' : 'Publish Book',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
                   ),
-                  label: Text(isPub ? 'Move to Draft' : 'Publish Book'),
                 ),
               ],
             ),

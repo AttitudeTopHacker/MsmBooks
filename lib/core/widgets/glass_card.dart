@@ -249,3 +249,46 @@ class _SpecularBorderPainter extends CustomPainter {
         oldDelegate.emerald != emerald;
   }
 }
+
+/// Builds a glass-themed [PopupMenuItem] with a tinted square icon badge so
+/// three-dot action menus match MsmBooks' Royal Emerald & Gold aesthetic.
+PopupMenuItem<String> buildStyledPopupItem({
+  required String value,
+  required IconData icon,
+  required String label,
+  required Color accentColor,
+  bool isDestructive = false,
+}) {
+  final textColor = isDestructive ? accentColor : const Color(0xFFF5F1E8);
+  return PopupMenuItem<String>(
+    value: value,
+    height: 42,
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: accentColor.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: accentColor.withValues(alpha: 0.28),
+            ),
+          ),
+          child: Icon(icon, size: 16, color: accentColor),
+        ),
+        const SizedBox(width: 10),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: textColor,
+          ),
+        ),
+      ],
+    ),
+  );
+}

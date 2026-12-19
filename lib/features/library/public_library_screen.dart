@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/config/app_config.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
+import 'package:msm_books/core/widgets/app_error_page.dart';
 import 'package:msm_books/core/widgets/glass_card.dart';
+import 'package:msm_books/core/widgets/shimmer.dart';
 import 'package:msm_books/data/models/book_model.dart';
 import 'package:msm_books/data/remote/supabase_auth_service.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
@@ -11,7 +13,7 @@ import 'package:msm_books/features/auth/google_sign_in_sheet.dart';
 import 'package:msm_books/features/library/library_providers.dart';
 import 'package:msm_books/features/reader/reader_screen.dart';
 
-class PublicLibraryScreen extends ConsumerWidget {
+class PublicLibraryScreen extends ConsumerStatefulWidget {
   const PublicLibraryScreen({
     super.key,
     this.onOpenCreatorTab,
@@ -20,151 +22,365 @@ class PublicLibraryScreen extends ConsumerWidget {
   final VoidCallback? onOpenCreatorTab;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PublicLibraryScreen> createState() =>
+      _PublicLibraryScreenState();
+}
+
+class _PublicLibraryScreenState extends ConsumerState<PublicLibraryScreen>
+    with SingleTickerProviderStateMixin {
+  static const Object _searchTapGroupId = 'library_mobile_search';
+
+  late final TextEditingController _searchController;
+  late final FocusNode _searchFocusNode;
+  late final AnimationController _searchAnimController;
+  late final CurvedAnimation _searchCurve;
+  bool _mobileSearchOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(
+      text: ref.read(librarySearchQueryProvider),
+    );
+    _searchFocusNode = FocusNode();
+    _searchAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+      reverseDuration: const Duration(milliseconds: 190),
+    );
+    _searchCurve = CurvedAnimation(
+      parent: _searchAnimController,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _searchAnimController.addStatusListener((status) {
+      if (status == AnimationStatus.dismissed && mounted) {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchCurve.dispose();
+    _searchAnimController.dispose();
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _openMobileSearch() {
+    setState(() => _mobileSearchOpen = true);
+    _searchAnimController.forward();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _mobileSearchOpen) {
+        _searchFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _closeMobileSearch({bool clearQuery = false}) {
+    _searchFocusNode.unfocus();
+    if (clearQuery) {
+      _searchController.clear();
+      ref.read(librarySearchQueryProvider.notifier).state = '';
+    }
+    if (_mobileSearchOpen) {
+      setState(() => _mobileSearchOpen = false);
+      _searchAnimController.reverse();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final booksAsync = ref.watch(publishedBooksProvider);
+    final syncState = ref.watch(syncStatusProvider);
     final query = ref.watch(librarySearchQueryProvider);
     final glossaryCount = ref.watch(glossaryCountProvider).valueOrNull ?? 0;
     final authUser = ref.watch(authUserProvider).valueOrNull;
     final theme = Theme.of(context);
     final palette = AppPalette.of(context);
+    final isCompact = MediaQuery.sizeOf(context).width < 760;
+    final isTabVisible = TickerMode.valuesOf(context).enabled;
 
     ref.listen<AsyncValue<String?>>(syncStatusProvider, (prev, next) {
-      if (next.hasError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Sync failed: ${next.error}')),
+      if (next.hasError && next.error != null) {
+        presentOperationError(
+          context,
+          next.error!,
+          onRetry: () => ref.read(syncStatusProvider.notifier).syncLibrary(),
         );
       }
     });
 
-    return Scaffold(
-      body: PremiumBackdrop(
-        child: SafeArea(
-          bottom: false,
-          child: Column(
-            children: [
-              // Windows 12 style floating acrylic top bar
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1120),
-                    child: GlassCard(
-                      borderRadius: 18,
-                      blurSigma: 20,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [palette.spineStart, palette.spineEnd],
+    final Widget searchField = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1120),
+          child: TapRegion(
+            groupId: _searchTapGroupId,
+            onTapOutside: (_) {
+              if (isCompact &&
+                  _mobileSearchOpen &&
+                  _searchController.text.trim().isEmpty) {
+                _closeMobileSearch();
+              }
+            },
+            child: TextField(
+              key: const Key('library_search_field'),
+              controller: _searchController,
+              focusNode: _searchFocusNode,
+              onChanged: (val) =>
+                  ref.read(librarySearchQueryProvider.notifier).state = val,
+              decoration: InputDecoration(
+                hintText: 'Search Urdu / Hindi books...',
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  color: palette.goldAccent,
+                ),
+                suffixIcon: (query.isNotEmpty || (isCompact && _mobileSearchOpen))
+                    ? IconButton(
+                        key: const Key('library_search_clear_btn'),
+                        tooltip: isCompact ? 'Close search' : 'Clear search',
+                        onPressed: () {
+                          if (query.isNotEmpty) {
+                            _searchController.clear();
+                            ref.read(librarySearchQueryProvider.notifier).state =
+                                '';
+                            if (isCompact && !_searchFocusNode.hasFocus) {
+                              _closeMobileSearch();
+                            }
+                          } else if (isCompact) {
+                            _closeMobileSearch();
+                          }
+                        },
+                        icon: Icon(
+                          Icons.close_rounded,
+                          size: 19,
+                          color: palette.mutedInk,
+                        ),
+                      )
+                    : null,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return PopScope(
+      canPop: !(isCompact && _mobileSearchOpen && isTabVisible),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && isCompact && _mobileSearchOpen) {
+          _closeMobileSearch(clearQuery: true);
+        }
+      },
+      child: Scaffold(
+        body: PremiumBackdrop(
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                // Windows 12 style floating acrylic top bar
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1120),
+                      child: GlassCard(
+                        borderRadius: 18,
+                        blurSigma: 20,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    palette.spineStart,
+                                    palette.spineEnd,
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(11),
+                                border: Border.all(
+                                  color: palette.goldAccent
+                                      .withValues(alpha: 0.50),
+                                ),
                               ),
-                              borderRadius: BorderRadius.circular(11),
-                              border: Border.all(
-                                color:
-                                    palette.goldAccent.withValues(alpha: 0.50),
+                              child: Icon(
+                                Icons.menu_book_rounded,
+                                size: 20,
+                                color: palette.goldAccent,
                               ),
                             ),
-                            child: Icon(
-                              Icons.menu_book_rounded,
-                              size: 20,
-                              color: palette.goldAccent,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Wrap(
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    children: [
+                                      Text(
+                                        AppConstants.appName,
+                                        style: theme.textTheme.titleMedium
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.3,
+                                        ),
+                                      ),
+                                      const OrganizationShimmerBadge(
+                                        fontSize: 10.5,
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Books • $glossaryCount Glossary ${glossaryCount == 1 ? 'Word' : 'Words'}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: palette.mutedInk,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  AppConstants.appName,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.3,
+                            if (isCompact) ...[
+                              TapRegion(
+                                groupId: _searchTapGroupId,
+                                child: Tooltip(
+                                  message: _mobileSearchOpen
+                                      ? 'Hide search'
+                                      : 'Search books',
+                                  child: InkWell(
+                                    key: const Key('mobile_search_toggle_btn'),
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: () {
+                                      if (_mobileSearchOpen) {
+                                        _closeMobileSearch(clearQuery: true);
+                                      } else {
+                                        _openMobileSearch();
+                                      }
+                                    },
+                                    child: Container(
+                                      width: 38,
+                                      height: 38,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: _mobileSearchOpen
+                                            ? palette.goldAccent
+                                                .withValues(alpha: 0.18)
+                                            : Colors.white
+                                                .withValues(alpha: 0.06),
+                                        border: Border.all(
+                                          color: _mobileSearchOpen
+                                              ? palette.goldAccent
+                                                  .withValues(alpha: 0.60)
+                                              : Colors.white
+                                                  .withValues(alpha: 0.14),
+                                        ),
+                                      ),
+                                      child: Icon(
+                                        Icons.search_rounded,
+                                        size: 20,
+                                        color: palette.goldAccent,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                                Text(
-                                  'Published Library • $glossaryCount offline glossary words',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: palette.mutedInk,
-                                  ),
-                                ),
-                              ],
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            _HeaderProfileButton(
+                              user: authUser,
+                              onOpenAccountDialog: () => _showAccountModal(
+                                context,
+                                ref,
+                                authUser,
+                              ),
                             ),
-                          ),
-                          _HeaderProfileButton(
-                            user: authUser,
-                            onOpenAccountDialog: () => _showAccountModal(
-                              context,
-                              ref,
-                              authUser,
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1120),
-                    child: TextField(
-                      onChanged: (val) =>
-                          ref.read(librarySearchQueryProvider.notifier).state =
-                              val,
-                      decoration: InputDecoration(
-                        hintText: 'Search published Urdu / Hindi books...',
-                        prefixIcon: Icon(
-                          Icons.search_rounded,
-                          color: palette.goldAccent,
-                        ),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 14,
+                if (!isCompact)
+                  searchField
+                else if (_mobileSearchOpen ||
+                    !_searchAnimController.isDismissed)
+                  ClipRect(
+                    child: SizeTransition(
+                      sizeFactor: _searchCurve,
+                      alignment: Alignment.topCenter,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0, -0.35),
+                          end: Offset.zero,
+                        ).animate(_searchCurve),
+                        child: FadeTransition(
+                          opacity: _searchCurve,
+                          child: searchField,
                         ),
                       ),
                     ),
+                  )
+                else
+                  const SizedBox(height: 6),
+                if (syncState.isLoading &&
+                    (booksAsync.valueOrNull?.isNotEmpty ?? false))
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1120),
+                      child: const UploadProgressCard(
+                        stage: 'Syncing Library & Glossary...',
+                        detail: 'Checking Supabase for newly published books',
+                        margin: EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      ),
+                    ),
                   ),
-                ),
-              ),
               Expanded(
                 child: booksAsync.when(
-                  loading: () =>
-                      const Center(child: CircularProgressIndicator()),
-                  error: (err, _) =>
-                      Center(child: Text('Database error: $err')),
+                  loading: () => const BookCardShimmerGrid(),
+                  error: (err, _) => AppErrorView(
+                    error: err,
+                    onRetry: () => ref.invalidate(publishedBooksProvider),
+                  ),
                   data: (books) {
+                    if (books.isEmpty && syncState.isLoading) {
+                      return const BookCardShimmerGrid();
+                    }
                     final filtered = query.trim().isEmpty
                         ? books
                         : books.where((b) {
                             final q = query.trim().toLowerCase();
                             return b.titleHindi.toLowerCase().contains(q) ||
                                 (b.titleUrdu?.toLowerCase().contains(q) ??
+                                    false) ||
+                                (b.ownerName?.toLowerCase().contains(q) ??
                                     false);
                           }).toList();
 
                     if (filtered.isEmpty) {
                       return _EmptyLibraryView(
                         hasAnyBooks: books.isNotEmpty,
-                        onLoadSample: () async {
-                          await ref
-                              .read(syncServiceProvider)
-                              .loadOfflineSampleBook();
-                          ref.invalidate(glossaryCountProvider);
-                        },
                         onSync: AppConfig.isSupabaseConfigured
                             ? () => ref
                                 .read(syncStatusProvider.notifier)
@@ -197,7 +413,7 @@ class PublicLibraryScreen extends ConsumerWidget {
                                   crossAxisCount: crossAxisCount,
                                   crossAxisSpacing: 16,
                                   mainAxisSpacing: 16,
-                                  mainAxisExtent: 214,
+                                  mainAxisExtent: 224,
                                 ),
                                 itemCount: filtered.length,
                                 itemBuilder: (ctx, index) {
@@ -236,6 +452,7 @@ class PublicLibraryScreen extends ConsumerWidget {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -247,6 +464,7 @@ class PublicLibraryScreen extends ConsumerWidget {
     if (user == null) {
       showDialog<void>(
         context: context,
+        barrierColor: Colors.black.withValues(alpha: 0.72),
         builder: (ctx) => Dialog(
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
@@ -272,6 +490,7 @@ class PublicLibraryScreen extends ConsumerWidget {
     final palette = AppPalette.of(context);
     showDialog<void>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (ctx) => Dialog(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 380),
@@ -304,7 +523,7 @@ class PublicLibraryScreen extends ConsumerWidget {
                       child: OutlinedButton(
                         onPressed: () {
                           Navigator.of(ctx).pop();
-                          onOpenCreatorTab?.call();
+                          widget.onOpenCreatorTab?.call();
                         },
                         child: const Text('My Drafts'),
                       ),
@@ -596,6 +815,21 @@ class _PublishedBookCardState extends State<_PublishedBookCard> {
                   height: 1.25,
                 ),
               ),
+              if (book.ownerName != null &&
+                  book.ownerName!.trim().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Published by ${book.ownerName!.trim()}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.15,
+                    color: palette.mutedInk.withValues(alpha: 0.85),
+                  ),
+                ),
+              ],
               const Spacer(),
               Divider(
                 color: Colors.white.withValues(alpha: 0.10),
@@ -712,12 +946,10 @@ class _FluentStatusPill extends StatelessWidget {
 class _EmptyLibraryView extends StatelessWidget {
   const _EmptyLibraryView({
     required this.hasAnyBooks,
-    required this.onLoadSample,
     this.onSync,
   });
 
   final bool hasAnyBooks;
-  final VoidCallback onLoadSample;
   final VoidCallback? onSync;
 
   @override
@@ -766,32 +998,19 @@ class _EmptyLibraryView extends StatelessWidget {
               Text(
                 hasAnyBooks
                     ? 'Try a different Hindi or Urdu book title.'
-                    : 'Sync with Supabase to fetch published Urdu-to-Hindi books, or load the offline sample book to test the reader.',
+                    : 'Sync with Supabase to download published Urdu-to-Hindi books for offline reading.',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: palette.mutedInk,
                   height: 1.45,
                 ),
                 textAlign: TextAlign.center,
               ),
-              if (!hasAnyBooks) ...[
+              if (!hasAnyBooks && onSync != null) ...[
                 const SizedBox(height: 22),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    if (onSync != null)
-                      FilledButton.icon(
-                        onPressed: onSync,
-                        icon: const Icon(Icons.sync_rounded),
-                        label: const Text('Sync Published Books'),
-                      ),
-                    OutlinedButton.icon(
-                      onPressed: onLoadSample,
-                      icon: const Icon(Icons.auto_stories_rounded),
-                      label: const Text('Load Offline Sample Book'),
-                    ),
-                  ],
+                FilledButton.icon(
+                  onPressed: onSync,
+                  icon: const Icon(Icons.sync_rounded),
+                  label: const Text('Sync Published Books'),
                 ),
               ],
             ],

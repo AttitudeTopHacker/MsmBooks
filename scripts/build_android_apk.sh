@@ -15,32 +15,12 @@ fi
 
 ENV_FILE="${1:-config/env.json}"
 
-# If ~/.gradle/gradle.properties caps MaxMetaspaceSize at 384m, AGP R8 release
-# minification can fail with OutOfMemoryError: Metaspace. Use a temporary
-# GRADLE_USER_HOME that reuses existing caches/wrapper/jdks without altering
-# the user's global ~/.gradle configuration.
-TEMP_GRADLE_HOME=""
-cleanup() {
-  if [[ -n "$TEMP_GRADLE_HOME" && -d "$TEMP_GRADLE_HOME" ]]; then
-    rm -rf "$TEMP_GRADLE_HOME"
-  fi
-}
-trap cleanup EXIT
-
+# Ensure R8 / AGP has generous Metaspace even if ~/.gradle/gradle.properties
+# sets MaxMetaspaceSize=384m, without symlinking ~/.gradle/caches (which breaks
+# Gradle 9.x Kotlin DSL accessors).
 BASE_GRADLE_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
 if [[ -f "$BASE_GRADLE_HOME/gradle.properties" ]] && grep -q "MaxMetaspaceSize=384m" "$BASE_GRADLE_HOME/gradle.properties"; then
-  TEMP_GRADLE_HOME="$(mktemp -d)"
-  for sub in caches wrapper jdks native daemon notifications; do
-    if [[ -e "$BASE_GRADLE_HOME/$sub" ]]; then
-      ln -s "$BASE_GRADLE_HOME/$sub" "$TEMP_GRADLE_HOME/$sub"
-    fi
-  done
-  cat > "$TEMP_GRADLE_HOME/gradle.properties" <<'EOF'
-org.gradle.daemon=false
-org.gradle.vfs.watch=false
-org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G
-EOF
-  export GRADLE_USER_HOME="$TEMP_GRADLE_HOME"
+  export GRADLE_OPTS="${GRADLE_OPTS:-} \"-Dorg.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G\""
 fi
 
 if [[ -f "$ENV_FILE" ]]; then

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:msm_books/core/config/app_config.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
+import 'package:msm_books/core/widgets/app_error_page.dart';
 import 'package:msm_books/core/widgets/glass_card.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class GoogleSignInCard extends ConsumerWidget {
   const GoogleSignInCard({
@@ -34,6 +37,31 @@ class GoogleSignInCard extends ConsumerWidget {
         }
       });
     }
+
+    ref.listen<AsyncValue<void>>(authActionControllerProvider, (prev, next) {
+      if (!(prev?.hasError ?? false) && next.hasError && next.error != null) {
+        final err = next.error!;
+        if (AppErrorPage.shouldOpenFullPage(err)) {
+          final navigator = Navigator.of(context);
+          if (isDialog && onClose != null) {
+            onClose!();
+          }
+          navigator.push(
+            MaterialPageRoute<void>(
+              builder: (_) => AppErrorPage(
+                error: err,
+                onSignIn: () {
+                  ref.read(authActionControllerProvider.notifier).clearError();
+                  return ref
+                      .read(authActionControllerProvider.notifier)
+                      .signInWithGoogle();
+                },
+              ),
+            ),
+          );
+        }
+      }
+    });
 
     final cardContent = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 440),
@@ -129,11 +157,52 @@ class GoogleSignInCard extends ConsumerWidget {
                       color: theme.colorScheme.errorContainer,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Text(
-                      _sanitizeAuthError(actionState.error),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onErrorContainer,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _sanitizeAuthError(actionState.error),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onErrorContainer,
+                          ),
+                        ),
+                        if (actionState.error != null) ...[
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                foregroundColor:
+                                    theme.colorScheme.onErrorContainer,
+                              ),
+                              onPressed: () {
+                                AppErrorPage.show(
+                                  context,
+                                  error: actionState.error!,
+                                  onSignIn: () {
+                                    ref
+                                        .read(
+                                          authActionControllerProvider.notifier,
+                                        )
+                                        .clearError();
+                                    return ref
+                                        .read(
+                                          authActionControllerProvider.notifier,
+                                        )
+                                        .signInWithGoogle();
+                                  },
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.open_in_new_rounded,
+                                size: 15,
+                              ),
+                              label: const Text('View Error Page'),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ],
@@ -170,6 +239,23 @@ class GoogleSignInCard extends ConsumerWidget {
   }
 
   String _sanitizeAuthError(Object? error) {
+    if (error is GoogleSignInException) {
+      return switch (error.code) {
+        GoogleSignInExceptionCode.canceled ||
+        GoogleSignInExceptionCode.interrupted =>
+          'Google sign-in was cancelled.',
+        GoogleSignInExceptionCode.clientConfigurationError ||
+        GoogleSignInExceptionCode.providerConfigurationError =>
+          'Google Sign-In client configuration mismatch. Check SHA-1 and Web Client ID.',
+        _ => 'Google sign-in failed (${error.code.name}).',
+      };
+    }
+    if (error is AuthException) {
+      final cleanMsg = error.message.trim();
+      if (cleanMsg.isNotEmpty && cleanMsg.length <= 140) {
+        return cleanMsg;
+      }
+    }
     final msg = error?.toString() ?? 'Sign-in failed.';
     if (msg.contains('GOOGLE_WEB_CLIENT_ID')) {
       return 'Native Google Sign-In build configuration is missing.';

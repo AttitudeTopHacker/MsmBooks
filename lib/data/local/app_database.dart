@@ -14,6 +14,7 @@ part 'app_database.g.dart';
 class Books extends Table {
   TextColumn get id => text()();
   TextColumn get ownerId => text()();
+  TextColumn get ownerName => text().nullable()();
   TextColumn get titleUrdu => text().nullable()();
   TextColumn get titleHindi => text()();
   TextColumn get status => text().withDefault(const Constant('draft'))();
@@ -118,12 +119,24 @@ class AppDatabase extends _$AppDatabase {
   static const _uuid = Uuid();
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await customStatement('PRAGMA foreign_keys = ON;');
+            await m.addColumn(books, books.ownerName);
+            await customStatement(
+              "DELETE FROM books WHERE id = '00000000-0000-4000-8000-000000000001' OR owner_id = 'offline-sample';",
+            );
+          }
+        },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON;');
+          await customStatement(
+            "DELETE FROM books WHERE id = '00000000-0000-4000-8000-000000000001' OR owner_id = 'offline-sample';",
+          );
         },
       );
 
@@ -199,6 +212,7 @@ class AppDatabase extends _$AppDatabase {
     return BookModel(
       id: row.read<String>('id'),
       ownerId: row.read<String>('owner_id'),
+      ownerName: row.readNullable<String>('owner_name'),
       titleUrdu: row.readNullable<String>('title_urdu'),
       titleHindi: row.read<String>('title_hindi'),
       status: BookStatus.fromString(row.read<String>('status')),

@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:msm_books/core/utils/gemini_prompt_builder.dart';
@@ -120,6 +120,7 @@ void main() {
         BooksCompanion.insert(
           id: 'b-pub',
           ownerId: 'user-1',
+          ownerName: const Value('Mohd Salman (Movin)'),
           titleHindi: 'पब्लिश्ड किताब',
           status: const Value('published'),
           totalPages: const Value(2),
@@ -131,6 +132,7 @@ void main() {
       final published = await db.watchPublishedBooks().first;
       expect(published.length, 1);
       expect(published.first.id, 'b-pub');
+      expect(published.first.ownerName, 'Mohd Salman (Movin)');
       expect(published.first.status, BookStatus.published);
 
       final owned = await db.watchBooksByOwner('user-1').first;
@@ -202,5 +204,76 @@ void main() {
       expect(hintKeys.contains('बूँदा बांदी'), isTrue);
       expect(hintKeys.contains('खामोश'), isTrue);
     });
+  });
+
+  test('v1->v2 migration adds owner_name and purges legacy offline sample book',
+      () async {
+    final migratedDb = AppDatabase(
+      NativeDatabase.memory(
+        setup: (rawDb) {
+          rawDb.execute('''
+            CREATE TABLE books (
+              id TEXT NOT NULL PRIMARY KEY,
+              owner_id TEXT NOT NULL,
+              title_urdu TEXT NULL,
+              title_hindi TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'draft',
+              total_pages INTEGER NOT NULL DEFAULT 0,
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              pending_sync INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE pages (
+              id TEXT NOT NULL PRIMARY KEY,
+              book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+              page_number INTEGER NOT NULL,
+              lines_json TEXT NOT NULL,
+              updated_at INTEGER NOT NULL,
+              pending_sync INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE reading_progress (
+              book_id TEXT NOT NULL PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+              last_page_number INTEGER NOT NULL DEFAULT 1,
+              updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE word_meanings (
+              id TEXT NOT NULL PRIMARY KEY,
+              word TEXT NOT NULL,
+              search_key TEXT NOT NULL UNIQUE,
+              is_phrase INTEGER NOT NULL DEFAULT 0,
+              related_words_json TEXT NOT NULL,
+              updated_at INTEGER NOT NULL,
+              pending_sync INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE sync_metadata (
+              key TEXT NOT NULL PRIMARY KEY,
+              value TEXT NOT NULL
+            );
+            INSERT INTO books (id, owner_id, title_urdu, title_hindi, status, total_pages, created_at, updated_at, pending_sync)
+            VALUES
+              ('00000000-0000-4000-8000-000000000001', 'offline-sample', 'نمونہ', 'नमूना किताब', 'published', 1, 1700000000, 1700000000, 1),
+              ('user-book-1', 'b0b7f827-b306-4418-a8f2-d1c891de8463', 'سردیوں کی شام', 'सर्दियों की शाम', 'published', 1, 1700000000, 1700000000, 0);
+            INSERT INTO pages (id, book_id, page_number, lines_json, updated_at, pending_sync)
+            VALUES ('sample-p1', '00000000-0000-4000-8000-000000000001', 1, '[]', 1700000000, 1);
+            PRAGMA user_version = 1;
+          ''');
+        },
+      ),
+    );
+    addTearDown(migratedDb.close);
+
+    final published = await migratedDb.watchPublishedBooks().first;
+    expect(published.map((b) => b.id).toList(), ['user-book-1']);
+    expect(published.first.ownerName, isNull);
+    expect(
+      await migratedDb.getBookById('00000000-0000-4000-8000-000000000001'),
+      isNull,
+    );
+    expect(
+      await migratedDb.getCachedPagesCount(
+        '00000000-0000-4000-8000-000000000001',
+      ),
+      0,
+    );
   });
 }

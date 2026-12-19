@@ -41,10 +41,7 @@ class SyncStatusNotifier extends StateNotifier<AsyncValue<String?>> {
         state = const AsyncData<String?>('Offline mode — showing cached library');
         return;
       }
-      state = AsyncError<String?>(
-        StateError('Could not reach Supabase right now. Showing offline data.'),
-        st,
-      );
+      state = AsyncError<String?>(e, st);
     }
   }
 
@@ -62,10 +59,7 @@ class SyncStatusNotifier extends StateNotifier<AsyncValue<String?>> {
         'Downloaded $pagesCount page updates & $glossaryCount glossary entries for "${book.titleHindi}"',
       );
     } catch (e, st) {
-      state = AsyncError<String?>(
-        StateError('Offline download failed. Please check your internet connection.'),
-        st,
-      );
+      state = AsyncError<String?>(e, st);
     }
   }
 }

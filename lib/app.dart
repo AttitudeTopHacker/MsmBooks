@@ -1,21 +1,33 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/config/app_config.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
+import 'package:msm_books/core/widgets/shimmer.dart';
 import 'package:msm_books/features/creator/creator_dashboard_screen.dart';
 import 'package:msm_books/features/library/library_providers.dart';
 import 'package:msm_books/features/library/offline_glossary_screen.dart';
 import 'package:msm_books/features/library/public_library_screen.dart';
+import 'package:msm_books/features/splash/splash_screen.dart';
 
 class MsmBooksApp extends ConsumerStatefulWidget {
-  const MsmBooksApp({super.key});
+  const MsmBooksApp({
+    super.key,
+    this.showSplash = true,
+  });
+
+  final bool showSplash;
 
   @override
   ConsumerState<MsmBooksApp> createState() => _MsmBooksAppState();
 }
 
 class _MsmBooksAppState extends ConsumerState<MsmBooksApp> {
+  late bool _showingSplash = widget.showSplash;
+  Timer? _splashTimer;
+
   @override
   void initState() {
     super.initState();
@@ -24,6 +36,22 @@ class _MsmBooksAppState extends ConsumerState<MsmBooksApp> {
         ref.read(syncStatusProvider.notifier).syncLibrary(silent: true);
       }
     });
+    if (_showingSplash) {
+      final delay = isRunningInWidgetTest
+          ? const Duration(milliseconds: 220)
+          : const Duration(milliseconds: 1350);
+      _splashTimer = Timer(delay, () {
+        if (mounted) {
+          setState(() => _showingSplash = false);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _splashTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -32,7 +60,14 @@ class _MsmBooksAppState extends ConsumerState<MsmBooksApp> {
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark(),
-      home: const MsmBooksHomeShell(),
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 380),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: _showingSplash
+            ? const SplashScreen()
+            : const MsmBooksHomeShell(),
+      ),
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
 import 'package:msm_books/core/utils/hindi_word_normalizer.dart';
+import 'package:msm_books/core/widgets/app_error_page.dart';
 import 'package:msm_books/data/local/reader_preferences.dart';
 import 'package:msm_books/data/models/book_model.dart';
 import 'package:msm_books/data/models/page_model.dart';
@@ -529,14 +530,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
             ),
             body: pageNumbersAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    'Failed to load pages: $err',
-                    style: TextStyle(color: palette.urduInk),
-                  ),
-                ),
+              error: (err, _) => AppErrorView(
+                error: err,
+                onRetry: () =>
+                    ref.invalidate(orderedPageNumbersProvider(widget.bookId)),
               ),
               data: (pageNumbers) {
                 if (pageNumbers.isEmpty) {
@@ -852,7 +849,12 @@ class _ReaderPageView extends ConsumerWidget {
 
     return pageAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, _) => Center(child: Text('Error loading page: $err')),
+      error: (err, _) => AppErrorView(
+        error: err,
+        onRetry: () => ref.invalidate(
+          pageContentProvider((bookId: bookId, pageNumber: pageNumber)),
+        ),
+      ),
       data: (data) {
         if (data == null) {
           return const Center(child: Text('Page unavailable offline.'));

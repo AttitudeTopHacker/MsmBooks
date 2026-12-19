@@ -28,6 +28,17 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _ownerNameMeta = const VerificationMeta(
+    'ownerName',
+  );
+  @override
+  late final GeneratedColumn<String> ownerName = GeneratedColumn<String>(
+    'owner_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _titleUrduMeta = const VerificationMeta(
     'titleUrdu',
   );
@@ -113,6 +124,7 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
   List<GeneratedColumn> get $columns => [
     id,
     ownerId,
+    ownerName,
     titleUrdu,
     titleHindi,
     status,
@@ -145,6 +157,12 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
       );
     } else if (isInserting) {
       context.missing(_ownerIdMeta);
+    }
+    if (data.containsKey('owner_name')) {
+      context.handle(
+        _ownerNameMeta,
+        ownerName.isAcceptableOrUnknown(data['owner_name']!, _ownerNameMeta),
+      );
     }
     if (data.containsKey('title_urdu')) {
       context.handle(
@@ -214,6 +232,10 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
         DriftSqlType.string,
         data['${effectivePrefix}owner_id'],
       )!,
+      ownerName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_name'],
+      ),
       titleUrdu: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}title_urdu'],
@@ -254,6 +276,7 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
 class Book extends DataClass implements Insertable<Book> {
   final String id;
   final String ownerId;
+  final String? ownerName;
   final String? titleUrdu;
   final String titleHindi;
   final String status;
@@ -264,6 +287,7 @@ class Book extends DataClass implements Insertable<Book> {
   const Book({
     required this.id,
     required this.ownerId,
+    this.ownerName,
     this.titleUrdu,
     required this.titleHindi,
     required this.status,
@@ -277,6 +301,9 @@ class Book extends DataClass implements Insertable<Book> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['owner_id'] = Variable<String>(ownerId);
+    if (!nullToAbsent || ownerName != null) {
+      map['owner_name'] = Variable<String>(ownerName);
+    }
     if (!nullToAbsent || titleUrdu != null) {
       map['title_urdu'] = Variable<String>(titleUrdu);
     }
@@ -293,6 +320,9 @@ class Book extends DataClass implements Insertable<Book> {
     return BooksCompanion(
       id: Value(id),
       ownerId: Value(ownerId),
+      ownerName: ownerName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ownerName),
       titleUrdu: titleUrdu == null && nullToAbsent
           ? const Value.absent()
           : Value(titleUrdu),
@@ -313,6 +343,7 @@ class Book extends DataClass implements Insertable<Book> {
     return Book(
       id: serializer.fromJson<String>(json['id']),
       ownerId: serializer.fromJson<String>(json['ownerId']),
+      ownerName: serializer.fromJson<String?>(json['ownerName']),
       titleUrdu: serializer.fromJson<String?>(json['titleUrdu']),
       titleHindi: serializer.fromJson<String>(json['titleHindi']),
       status: serializer.fromJson<String>(json['status']),
@@ -328,6 +359,7 @@ class Book extends DataClass implements Insertable<Book> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'ownerId': serializer.toJson<String>(ownerId),
+      'ownerName': serializer.toJson<String?>(ownerName),
       'titleUrdu': serializer.toJson<String?>(titleUrdu),
       'titleHindi': serializer.toJson<String>(titleHindi),
       'status': serializer.toJson<String>(status),
@@ -341,6 +373,7 @@ class Book extends DataClass implements Insertable<Book> {
   Book copyWith({
     String? id,
     String? ownerId,
+    Value<String?> ownerName = const Value.absent(),
     Value<String?> titleUrdu = const Value.absent(),
     String? titleHindi,
     String? status,
@@ -351,6 +384,7 @@ class Book extends DataClass implements Insertable<Book> {
   }) => Book(
     id: id ?? this.id,
     ownerId: ownerId ?? this.ownerId,
+    ownerName: ownerName.present ? ownerName.value : this.ownerName,
     titleUrdu: titleUrdu.present ? titleUrdu.value : this.titleUrdu,
     titleHindi: titleHindi ?? this.titleHindi,
     status: status ?? this.status,
@@ -363,6 +397,7 @@ class Book extends DataClass implements Insertable<Book> {
     return Book(
       id: data.id.present ? data.id.value : this.id,
       ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      ownerName: data.ownerName.present ? data.ownerName.value : this.ownerName,
       titleUrdu: data.titleUrdu.present ? data.titleUrdu.value : this.titleUrdu,
       titleHindi: data.titleHindi.present
           ? data.titleHindi.value
@@ -384,6 +419,7 @@ class Book extends DataClass implements Insertable<Book> {
     return (StringBuffer('Book(')
           ..write('id: $id, ')
           ..write('ownerId: $ownerId, ')
+          ..write('ownerName: $ownerName, ')
           ..write('titleUrdu: $titleUrdu, ')
           ..write('titleHindi: $titleHindi, ')
           ..write('status: $status, ')
@@ -399,6 +435,7 @@ class Book extends DataClass implements Insertable<Book> {
   int get hashCode => Object.hash(
     id,
     ownerId,
+    ownerName,
     titleUrdu,
     titleHindi,
     status,
@@ -413,6 +450,7 @@ class Book extends DataClass implements Insertable<Book> {
       (other is Book &&
           other.id == this.id &&
           other.ownerId == this.ownerId &&
+          other.ownerName == this.ownerName &&
           other.titleUrdu == this.titleUrdu &&
           other.titleHindi == this.titleHindi &&
           other.status == this.status &&
@@ -425,6 +463,7 @@ class Book extends DataClass implements Insertable<Book> {
 class BooksCompanion extends UpdateCompanion<Book> {
   final Value<String> id;
   final Value<String> ownerId;
+  final Value<String?> ownerName;
   final Value<String?> titleUrdu;
   final Value<String> titleHindi;
   final Value<String> status;
@@ -436,6 +475,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
   const BooksCompanion({
     this.id = const Value.absent(),
     this.ownerId = const Value.absent(),
+    this.ownerName = const Value.absent(),
     this.titleUrdu = const Value.absent(),
     this.titleHindi = const Value.absent(),
     this.status = const Value.absent(),
@@ -448,6 +488,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
   BooksCompanion.insert({
     required String id,
     required String ownerId,
+    this.ownerName = const Value.absent(),
     this.titleUrdu = const Value.absent(),
     required String titleHindi,
     this.status = const Value.absent(),
@@ -464,6 +505,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
   static Insertable<Book> custom({
     Expression<String>? id,
     Expression<String>? ownerId,
+    Expression<String>? ownerName,
     Expression<String>? titleUrdu,
     Expression<String>? titleHindi,
     Expression<String>? status,
@@ -476,6 +518,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (ownerId != null) 'owner_id': ownerId,
+      if (ownerName != null) 'owner_name': ownerName,
       if (titleUrdu != null) 'title_urdu': titleUrdu,
       if (titleHindi != null) 'title_hindi': titleHindi,
       if (status != null) 'status': status,
@@ -490,6 +533,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
   BooksCompanion copyWith({
     Value<String>? id,
     Value<String>? ownerId,
+    Value<String?>? ownerName,
     Value<String?>? titleUrdu,
     Value<String>? titleHindi,
     Value<String>? status,
@@ -502,6 +546,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
     return BooksCompanion(
       id: id ?? this.id,
       ownerId: ownerId ?? this.ownerId,
+      ownerName: ownerName ?? this.ownerName,
       titleUrdu: titleUrdu ?? this.titleUrdu,
       titleHindi: titleHindi ?? this.titleHindi,
       status: status ?? this.status,
@@ -521,6 +566,9 @@ class BooksCompanion extends UpdateCompanion<Book> {
     }
     if (ownerId.present) {
       map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (ownerName.present) {
+      map['owner_name'] = Variable<String>(ownerName.value);
     }
     if (titleUrdu.present) {
       map['title_urdu'] = Variable<String>(titleUrdu.value);
@@ -554,6 +602,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
     return (StringBuffer('BooksCompanion(')
           ..write('id: $id, ')
           ..write('ownerId: $ownerId, ')
+          ..write('ownerName: $ownerName, ')
           ..write('titleUrdu: $titleUrdu, ')
           ..write('titleHindi: $titleHindi, ')
           ..write('status: $status, ')
@@ -2026,6 +2075,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 typedef $$BooksTableCreateCompanionBuilder = BooksCompanion Function({
   required String id,
   required String ownerId,
+  Value<String?> ownerName,
   Value<String?> titleUrdu,
   required String titleHindi,
   Value<String> status,
@@ -2038,6 +2088,7 @@ typedef $$BooksTableCreateCompanionBuilder = BooksCompanion Function({
 typedef $$BooksTableUpdateCompanionBuilder = BooksCompanion Function({
   Value<String> id,
   Value<String> ownerId,
+  Value<String?> ownerName,
   Value<String?> titleUrdu,
   Value<String> titleHindi,
   Value<String> status,
@@ -2106,6 +2157,11 @@ class $$BooksTableFilterComposer extends Composer<_$AppDatabase, $BooksTable> {
 
   ColumnFilters<String> get ownerId => $composableBuilder(
     column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerName => $composableBuilder(
+    column: $table.ownerName,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2214,6 +2270,11 @@ class $$BooksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get ownerName => $composableBuilder(
+    column: $table.ownerName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get titleUrdu => $composableBuilder(
     column: $table.titleUrdu,
     builder: (column) => ColumnOrderings(column),
@@ -2264,6 +2325,9 @@ class $$BooksTableAnnotationComposer
 
   GeneratedColumn<String> get ownerId =>
       $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerName =>
+      $composableBuilder(column: $table.ownerName, builder: (column) => column);
 
   GeneratedColumn<String> get titleUrdu =>
       $composableBuilder(column: $table.titleUrdu, builder: (column) => column);
@@ -2373,6 +2437,7 @@ class $$BooksTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> ownerId = const Value.absent(),
+                Value<String?> ownerName = const Value.absent(),
                 Value<String?> titleUrdu = const Value.absent(),
                 Value<String> titleHindi = const Value.absent(),
                 Value<String> status = const Value.absent(),
@@ -2384,6 +2449,7 @@ class $$BooksTableTableManager
               }) => BooksCompanion(
                 id: id,
                 ownerId: ownerId,
+                ownerName: ownerName,
                 titleUrdu: titleUrdu,
                 titleHindi: titleHindi,
                 status: status,
@@ -2397,6 +2463,7 @@ class $$BooksTableTableManager
               ({
                 required String id,
                 required String ownerId,
+                Value<String?> ownerName = const Value.absent(),
                 Value<String?> titleUrdu = const Value.absent(),
                 required String titleHindi,
                 Value<String> status = const Value.absent(),
@@ -2408,6 +2475,7 @@ class $$BooksTableTableManager
               }) => BooksCompanion.insert(
                 id: id,
                 ownerId: ownerId,
+                ownerName: ownerName,
                 titleUrdu: titleUrdu,
                 titleHindi: titleHindi,
                 status: status,

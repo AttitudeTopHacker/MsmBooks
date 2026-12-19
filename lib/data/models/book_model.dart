@@ -14,6 +14,7 @@ class BookModel {
   const BookModel({
     required this.id,
     required this.ownerId,
+    this.ownerName,
     required this.titleHindi,
     this.titleUrdu,
     required this.status,
@@ -27,6 +28,7 @@ class BookModel {
 
   final String id;
   final String ownerId;
+  final String? ownerName;
   final String? titleUrdu;
   final String titleHindi;
   final BookStatus status;

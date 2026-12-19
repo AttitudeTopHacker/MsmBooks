@@ -6,11 +6,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
 import 'package:msm_books/core/utils/gemini_prompt_builder.dart';
+import 'package:msm_books/core/widgets/app_error_page.dart';
 import 'package:msm_books/core/widgets/glass_card.dart';
 import 'package:msm_books/core/utils/json_import_validator.dart';
+import 'package:msm_books/core/widgets/shimmer.dart';
 import 'package:msm_books/data/local/app_database.dart';
 import 'package:msm_books/data/models/book_model.dart';
+import 'package:msm_books/data/remote/supabase_sync_service.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
+import 'package:msm_books/features/creator/book_title_dialog.dart';
 import 'package:msm_books/features/creator/creator_providers.dart';
 import 'package:msm_books/features/reader/reader_providers.dart';
 import 'package:msm_books/features/reader/reader_screen.dart';
@@ -35,6 +39,7 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
   ValidatedImportPayload? _validatedPayload;
   List<String> _validationErrors = const [];
   bool _importing = false;
+  UploadProgress? _uploadProgress;
   bool _syncingPages = false;
 
   @override
@@ -123,11 +128,23 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
     final payload = _validatedPayload;
     if (payload == null) return;
 
-    setState(() => _importing = true);
+    setState(() {
+      _importing = true;
+      _uploadProgress = UploadProgress(
+        fraction: 0.04,
+        stage: 'Starting Upload...',
+        detail:
+            '${payload.pages.length} pages • ${payload.glossary.length} words',
+      );
+    });
     try {
-      final result = await ref
-          .read(syncServiceProvider)
-          .importPagesAndGlossary(bookId: widget.bookId, payload: payload);
+      final result = await ref.read(syncServiceProvider).importPagesAndGlossary(
+            bookId: widget.bookId,
+            payload: payload,
+            onProgress: (progress) {
+              if (mounted) setState(() => _uploadProgress = progress);
+            },
+          );
 
       ref.invalidate(maxPageNumberProvider(widget.bookId));
       ref.invalidate(orderedPageNumbersProvider(widget.bookId));
@@ -136,6 +153,7 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
       if (!mounted) return;
       setState(() {
         _importing = false;
+        _uploadProgress = null;
         _jsonController.clear();
         _validatedPayload = null;
         _validationErrors = const [];
@@ -150,21 +168,36 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      setState(() => _importing = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Import failed: $e')),
+      setState(() {
+        _importing = false;
+        _uploadProgress = null;
+      });
+      await presentOperationError(
+        context,
+        e,
+        onRetry: _importValidatedJson,
       );
     }
   }
 
   Future<void> _togglePublish(BookModel book) async {
     final target = book.isPublished ? BookStatus.draft : BookStatus.published;
+    setState(() {
+      _uploadProgress = UploadProgress(
+        fraction: 0.5,
+        stage: target == BookStatus.published
+            ? 'Publishing Book...'
+            : 'Moving to Drafts...',
+        detail: 'Updating status on Supabase',
+      );
+    });
     try {
       await ref.read(syncServiceProvider).updateBookStatus(
             bookId: book.id,
             status: target,
           );
       if (!mounted) return;
+      setState(() => _uploadProgress = null);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -176,102 +209,48 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to update status: $e')),
+      setState(() => _uploadProgress = null);
+      await presentOperationError(
+        context,
+        e,
+        onRetry: () => _togglePublish(book),
       );
     }
   }
 
   Future<void> _editBookTitle(BookModel book) async {
-    final hindiController = TextEditingController(text: book.titleHindi);
-    final urduController = TextEditingController(text: book.titleUrdu ?? '');
-    final formKey = GlobalKey<FormState>();
+    final result = await showBookTitleDialog(context, existing: book);
+    if (result == null || !mounted) return;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Update Book Title'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: hindiController,
-                  autofocus: true,
-                  style: const TextStyle(
-                    fontFamily: AppConstants.hindiFontFamily,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Hindi / Display Title *',
-                  ),
-                  validator: (val) => (val == null || val.trim().isEmpty)
-                      ? 'Hindi title is required'
-                      : null,
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  controller: urduController,
-                  textDirection: TextDirection.rtl,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontFamily: AppConstants.urduFontFamily,
-                    height: 1.8,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Urdu Title (Optional)',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState?.validate() ?? false) {
-                Navigator.of(ctx).pop(true);
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-
-    final nextHindi = hindiController.text.trim();
-    final nextUrdu = urduController.text.trim();
-    hindiController.dispose();
-    urduController.dispose();
-    if (confirmed != true || !mounted) return;
-
+    setState(() {
+      _uploadProgress = const UploadProgress(
+        fraction: 0.5,
+        stage: 'Updating Book Title...',
+        detail: 'Syncing metadata to Supabase',
+      );
+    });
     try {
       await ref.read(syncServiceProvider).updateBookMetadata(
             bookId: book.id,
-            titleHindi: nextHindi,
-            titleUrdu: nextUrdu,
+            titleHindi: result.titleHindi,
+            titleUrdu: result.titleUrdu,
           );
       if (!mounted) return;
+      setState(() => _uploadProgress = null);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Updated "$nextHindi".')),
+        SnackBar(content: Text('Updated "${result.titleHindi}".')),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Update failed: $e')),
-      );
+      setState(() => _uploadProgress = null);
+      await presentOperationError(context, e);
     }
   }
 
   Future<void> _confirmDeleteBook(BookModel book) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Book?'),
         content: Text(
@@ -295,18 +274,25 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
     );
     if (confirmed != true || !mounted) return;
 
+    setState(() {
+      _uploadProgress = const UploadProgress(
+        fraction: 0.55,
+        stage: 'Deleting Book...',
+        detail: 'Removing book & pages from Supabase',
+      );
+    });
     try {
       await ref.read(syncServiceProvider).deleteBook(book.id);
       if (!mounted) return;
+      setState(() => _uploadProgress = null);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Deleted "${book.titleHindi}".')),
       );
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Delete failed: $e')),
-      );
+      setState(() => _uploadProgress = null);
+      await presentOperationError(context, e);
     }
   }
 
@@ -366,9 +352,7 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
       ref.invalidate(orderedPageNumbersProvider(widget.bookId));
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to delete page: $e')),
-      );
+      await presentOperationError(context, e);
     }
   }
 
@@ -452,114 +436,146 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
           if (book != null)
             PopupMenuButton<String>(
               tooltip: 'Book actions',
+              offset: const Offset(0, 6),
               onSelected: (value) {
                 if (value == 'rename') _editBookTitle(book);
                 if (value == 'delete') _confirmDeleteBook(book);
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(
-                  value: 'rename',
-                  child: Text('Update Book Title'),
-                ),
-                PopupMenuItem(
-                  value: 'delete',
-                  child: Text('Delete Book'),
-                ),
-              ],
+              itemBuilder: (ctx) {
+                final palette = AppPalette.of(ctx);
+                return [
+                  buildStyledPopupItem(
+                    value: 'rename',
+                    icon: Icons.edit_outlined,
+                    label: 'Update Book Title',
+                    accentColor: palette.goldAccent,
+                  ),
+                  const PopupMenuDivider(height: 8),
+                  buildStyledPopupItem(
+                    value: 'delete',
+                    icon: Icons.delete_outline_rounded,
+                    label: 'Delete Book',
+                    accentColor: Theme.of(ctx).colorScheme.error,
+                    isDestructive: true,
+                  ),
+                ];
+              },
             ),
         ],
       ),
       body: PremiumBackdrop(
-        child: LayoutBuilder(
-          builder: (ctx, constraints) {
-            final isWide = constraints.maxWidth >= 920;
-            final importPane = _ImportWorkflowPane(
-              maxPage: maxPage,
-              startPageController: _startPageController,
-              onStartPageChanged: () => _startPageEditedByUser = true,
-              onCopyPrompt: () => _copyGeminiPrompt(_resolveStartPage(maxPage)),
-              jsonController: _jsonController,
-              onPasteJson: _pasteFromClipboard,
-              onLoadSampleJson: () {
-                _jsonController.text = JsonImportValidator.sampleImportJson;
-                _validateJson();
-              },
-              onClearJson: () {
-                _jsonController.clear();
-                setState(() {
-                  _validatedPayload = null;
-                  _validationErrors = const [];
-                });
-              },
-              onValidate: _validateJson,
-              onImport: _importValidatedJson,
-              validatedPayload: _validatedPayload,
-              validationErrors: _validationErrors,
-              existingPageNumbers: existingPageNumbers,
-              importing: _importing,
-            );
+        child: Column(
+          children: [
+            if (_uploadProgress != null)
+              UploadProgressCard(
+                stage: _uploadProgress!.stage,
+                detail: _uploadProgress!.detail,
+                fraction: _uploadProgress!.fraction,
+                margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              )
+            else if (_syncingPages)
+              const UploadProgressCard(
+                stage: 'Syncing Book Pages...',
+                detail: 'Checking Supabase for updates',
+                margin: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (ctx, constraints) {
+                  final isWide = constraints.maxWidth >= 920;
+                  final importPane = _ImportWorkflowPane(
+                    maxPage: maxPage,
+                    startPageController: _startPageController,
+                    onStartPageChanged: () => _startPageEditedByUser = true,
+                    onCopyPrompt: () =>
+                        _copyGeminiPrompt(_resolveStartPage(maxPage)),
+                    jsonController: _jsonController,
+                    onPasteJson: _pasteFromClipboard,
+                    onLoadSampleJson: () {
+                      _jsonController.text =
+                          JsonImportValidator.sampleImportJson;
+                      _validateJson();
+                    },
+                    onClearJson: () {
+                      _jsonController.clear();
+                      setState(() {
+                        _validatedPayload = null;
+                        _validationErrors = const [];
+                      });
+                    },
+                    onValidate: _validateJson,
+                    onImport: _importValidatedJson,
+                    validatedPayload: _validatedPayload,
+                    validationErrors: _validationErrors,
+                    existingPageNumbers: existingPageNumbers,
+                    importing: _importing,
+                    uploadProgress: _uploadProgress,
+                  );
 
-            final pagesPane = _ExistingPagesPane(
-              summariesAsync: summariesAsync,
-              onOpenPage: (pageNo) {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ReaderScreen(
-                      bookId: widget.bookId,
-                      initialPageNumber: pageNo,
-                    ),
-                  ),
-                );
-              },
-              onEditPage: _loadPageForEdit,
-              onDeletePage: _deletePage,
-            );
-
-            if (isWide) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    flex: 6,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(18),
-                      child: importPane,
-                    ),
-                  ),
-                  const VerticalDivider(width: 1),
-                  Expanded(
-                    flex: 4,
-                    child: pagesPane,
-                  ),
-                ],
-              );
-            }
-
-            return DefaultTabController(
-              length: 2,
-              child: Column(
-                children: [
-                  TabBar(
-                    tabs: [
-                      const Tab(text: 'Add Pages (JSON)'),
-                      Tab(text: 'Pages (${existingPageNumbers.length})'),
-                    ],
-                  ),
-                  Expanded(
-                    child: TabBarView(
-                      children: [
-                        SingleChildScrollView(
-                          padding: const EdgeInsets.all(16),
-                          child: importPane,
+                  final pagesPane = _ExistingPagesPane(
+                    summariesAsync: summariesAsync,
+                    onOpenPage: (pageNo) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => ReaderScreen(
+                            bookId: widget.bookId,
+                            initialPageNumber: pageNo,
+                          ),
                         ),
-                        pagesPane,
+                      );
+                    },
+                    onEditPage: _loadPageForEdit,
+                    onDeletePage: _deletePage,
+                  );
+
+                  if (isWide) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          flex: 6,
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(18),
+                            child: importPane,
+                          ),
+                        ),
+                        const VerticalDivider(width: 1),
+                        Expanded(
+                          flex: 4,
+                          child: pagesPane,
+                        ),
+                      ],
+                    );
+                  }
+
+                  return DefaultTabController(
+                    length: 2,
+                    child: Column(
+                      children: [
+                        TabBar(
+                          tabs: [
+                            const Tab(text: 'Add Pages (JSON)'),
+                            Tab(text: 'Pages (${existingPageNumbers.length})'),
+                          ],
+                        ),
+                        Expanded(
+                          child: TabBarView(
+                            children: [
+                              SingleChildScrollView(
+                                padding: const EdgeInsets.all(16),
+                                child: importPane,
+                              ),
+                              pagesPane,
+                            ],
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                ],
+                  );
+                },
               ),
-            );
-          },
+            ),
+          ],
         ),
       ),
     );
@@ -582,6 +598,7 @@ class _ImportWorkflowPane extends StatelessWidget {
     required this.validationErrors,
     required this.existingPageNumbers,
     required this.importing,
+    this.uploadProgress,
   });
 
   final int maxPage;
@@ -598,6 +615,7 @@ class _ImportWorkflowPane extends StatelessWidget {
   final List<String> validationErrors;
   final Set<int> existingPageNumbers;
   final bool importing;
+  final UploadProgress? uploadProgress;
 
   @override
   Widget build(BuildContext context) {
@@ -740,7 +758,7 @@ class _ImportWorkflowPane extends StatelessWidget {
                             : const Icon(Icons.cloud_upload_rounded, size: 18),
                         label: Text(
                           importing
-                              ? 'Importing...'
+                              ? 'Uploading ${((uploadProgress?.fraction ?? 0) * 100).round()}%...'
                               : 'Import Pages & Merge Glossary',
                         ),
                       ),
@@ -874,7 +892,7 @@ class _ExistingPagesPane extends StatelessWidget {
   Widget build(BuildContext context) {
     return summariesAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, _) => Center(child: Text('Error loading pages: $err')),
+      error: (err, _) => AppErrorView(error: err),
       data: (summaries) {
         if (summaries.isEmpty) {
           return const Center(

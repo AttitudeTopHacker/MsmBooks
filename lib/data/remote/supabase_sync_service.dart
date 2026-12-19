@@ -6,7 +6,18 @@ import 'package:msm_books/data/models/book_model.dart';
 import 'package:msm_books/data/models/page_model.dart';
 import 'package:msm_books/data/models/word_meaning_model.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:uuid/uuid.dart';
+
+class UploadProgress {
+  const UploadProgress({
+    required this.fraction,
+    required this.stage,
+    required this.detail,
+  });
+
+  final double fraction;
+  final String stage;
+  final String detail;
+}
 
 class SyncSummary {
   const SyncSummary({
@@ -37,9 +48,7 @@ class SupabaseSyncService {
 
   final AppDatabase _db;
   final SupabaseClient? _client;
-  static const _uuid = Uuid();
 
-  static const offlineSampleBookId = '00000000-0000-4000-8000-000000000001';
   static const _glossaryLastSyncKey = 'glossary_last_sync';
   static String _bookPagesSyncKey(String bookId) => 'book_pages_sync_$bookId';
 
@@ -67,8 +76,7 @@ class SupabaseSyncService {
       final userId = client.auth.currentUser?.id;
       final published = await _db.watchPublishedBooks().first;
       final targetIds = <String>{
-        for (final b in published)
-          if (b.id != offlineSampleBookId) b.id,
+        for (final b in published) b.id,
       };
       if (userId != null) {
         final owned = await _db.watchBooksByOwner(userId).first;
@@ -93,7 +101,7 @@ class SupabaseSyncService {
     final rows = await client
         .from('books')
         .select(
-          'id, owner_id, title_urdu, title_hindi, status, total_pages, created_at, updated_at',
+          'id, owner_id, owner_name, title_urdu, title_hindi, status, total_pages, created_at, updated_at',
         )
         .order('updated_at', ascending: false);
 
@@ -114,19 +122,7 @@ class SupabaseSyncService {
       if (currentUserId != null && ownerId == currentUserId) {
         ownedIds.add(id);
       }
-      companions.add(
-        BooksCompanion.insert(
-          id: id,
-          ownerId: ownerId,
-          titleUrdu: Value(map['title_urdu'] as String?),
-          titleHindi: map['title_hindi'] as String,
-          status: Value(status),
-          totalPages: Value((map['total_pages'] as num).toInt()),
-          createdAt: DateTime.parse(map['created_at'] as String).toUtc(),
-          updatedAt: DateTime.parse(map['updated_at'] as String).toUtc(),
-          pendingSync: const Value(false),
-        ),
-      );
+      companions.add(_bookCompanionFromMap(map));
     }
 
     await _db.upsertBooks(companions);
@@ -148,7 +144,7 @@ class SupabaseSyncService {
     int? expectedRemoteTotalPages,
   }) async {
     final client = _client;
-    if (client == null || bookId == offlineSampleBookId) return 0;
+    if (client == null) return 0;
 
     final lastSyncStr = await _db.getSyncMetadata(_bookPagesSyncKey(bookId));
     var totalSynced = 0;
@@ -218,7 +214,7 @@ class SupabaseSyncService {
       final remoteBook = await client
           .from('books')
           .select(
-            'id, owner_id, title_urdu, title_hindi, status, total_pages, created_at, updated_at',
+            'id, owner_id, owner_name, title_urdu, title_hindi, status, total_pages, created_at, updated_at',
           )
           .eq('id', bookId)
           .maybeSingle();
@@ -361,14 +357,16 @@ class SupabaseSyncService {
     String? titleUrdu,
   }) async {
     final client = _requireAuthenticatedClient();
-    final userId = client.auth.currentUser!.id;
+    final user = client.auth.currentUser!;
+    final ownerName = _resolveUserDisplayName(user);
     final trimmedHindi = titleHindi.trim();
     final trimmedUrdu = titleUrdu?.trim();
 
     final inserted = await client
         .from('books')
         .insert({
-          'owner_id': userId,
+          'owner_id': user.id,
+          'owner_name': ?ownerName,
           'title_hindi': trimmedHindi,
           'title_urdu': (trimmedUrdu == null || trimmedUrdu.isEmpty)
               ? null
@@ -428,78 +426,149 @@ class SupabaseSyncService {
   Future<ImportResult> importPagesAndGlossary({
     required String bookId,
     required ValidatedImportPayload payload,
+    void Function(UploadProgress progress)? onProgress,
   }) async {
     final client = _requireAuthenticatedClient();
+    final totalPages = payload.pages.length;
+    final totalGlossary = payload.glossary.length;
 
-    final pageRowsPayload = payload.pages
-        .map(
-          (p) => {
-            'book_id': bookId,
-            'page_number': p.pageNumber,
-            'lines': p.lines.map((l) => l.toJson()).toList(),
-          },
-        )
-        .toList();
+    onProgress?.call(
+      UploadProgress(
+        fraction: 0.05,
+        stage: 'Preparing Upload',
+        detail: '$totalPages pages & $totalGlossary glossary words',
+      ),
+    );
 
-    final upsertedPages = await client
-        .from('pages')
-        .upsert(pageRowsPayload, onConflict: 'book_id,page_number')
-        .select();
-
-    final localPages = (upsertedPages as List<dynamic>).map((raw) {
-      final map = raw as Map<String, dynamic>;
-      final rawLines = map['lines'] as List<dynamic>;
-      return BookPageModel(
-        id: map['id'] as String,
-        bookId: map['book_id'] as String,
-        pageNumber: (map['page_number'] as num).toInt(),
-        lines: rawLines
-            .map((e) => BookLine.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        updatedAt: DateTime.parse(map['updated_at'] as String).toUtc(),
-        pendingSync: false,
+    const pageBatchSize = 15;
+    final localPages = <BookPageModel>[];
+    final pageBatches = (totalPages / pageBatchSize).ceil().clamp(1, 10000);
+    for (var start = 0, batchIdx = 0;
+        start < totalPages;
+        start += pageBatchSize, batchIdx++) {
+      final end = (start + pageBatchSize).clamp(0, totalPages);
+      final chunk = payload.pages.sublist(start, end);
+      onProgress?.call(
+        UploadProgress(
+          fraction: 0.12 + (0.48 * (batchIdx / pageBatches)),
+          stage: 'Uploading Pages',
+          detail:
+              'Batch ${batchIdx + 1}/$pageBatches ($end of $totalPages pages)',
+        ),
       );
-    }).toList();
 
+      final pageRowsPayload = chunk
+          .map(
+            (p) => {
+              'book_id': bookId,
+              'page_number': p.pageNumber,
+              'lines': p.lines.map((l) => l.toJson()).toList(),
+            },
+          )
+          .toList();
+
+      final upsertedPages = await client
+          .from('pages')
+          .upsert(pageRowsPayload, onConflict: 'book_id,page_number')
+          .select();
+
+      for (final raw in upsertedPages as List<dynamic>) {
+        final map = raw as Map<String, dynamic>;
+        final rawLines = map['lines'] as List<dynamic>;
+        localPages.add(
+          BookPageModel(
+            id: map['id'] as String,
+            bookId: map['book_id'] as String,
+            pageNumber: (map['page_number'] as num).toInt(),
+            lines: rawLines
+                .map((e) => BookLine.fromJson(e as Map<String, dynamic>))
+                .toList(),
+            updatedAt: DateTime.parse(map['updated_at'] as String).toUtc(),
+            pendingSync: false,
+          ),
+        );
+      }
+    }
+
+    onProgress?.call(
+      const UploadProgress(
+        fraction: 0.68,
+        stage: 'Saving Offline Cache',
+        detail: 'Writing imported pages to SQLite...',
+      ),
+    );
     await _db.upsertBookPages(bookId, localPages);
 
+    onProgress?.call(
+      const UploadProgress(
+        fraction: 0.76,
+        stage: 'Updating Book Metadata',
+        detail: 'Refreshing total page count from cloud...',
+      ),
+    );
     final refreshedBook =
         await client.from('books').select().eq('id', bookId).single();
     await _db.upsertBooks([_bookCompanionFromMap(refreshedBook)]);
 
     var glossaryMergedCount = 0;
-    if (payload.glossary.isNotEmpty) {
-      final rpcEntries = payload.glossary
-          .map(
-            (g) => {
-              'word': g.word,
-              'search_key': g.searchKey,
-              'is_phrase': g.isPhrase,
-              'related_words': g.relatedWords,
-            },
-          )
-          .toList();
-      final rpcRows = await client.rpc(
-        'upsert_word_meanings',
-        params: {'entries': rpcEntries},
-      );
-      final remoteGlossary = (rpcRows as List<dynamic>).map((raw) {
-        final map = raw as Map<String, dynamic>;
-        return WordMeaningModel(
-          id: map['id'] as String,
-          word: map['word'] as String,
-          searchKey: map['search_key'] as String,
-          isPhrase: (map['is_phrase'] as bool?) ?? false,
-          relatedWords: (map['related_words'] as List<dynamic>? ?? const [])
-              .map((e) => e.toString())
-              .toList(),
-          updatedAt: DateTime.parse(map['updated_at'] as String).toUtc(),
-          pendingSync: false,
+    if (totalGlossary > 0) {
+      const glossaryBatchSize = 50;
+      final glossaryBatches = (totalGlossary / glossaryBatchSize).ceil();
+      for (var start = 0, batchIdx = 0;
+          start < totalGlossary;
+          start += glossaryBatchSize, batchIdx++) {
+        final end = (start + glossaryBatchSize).clamp(0, totalGlossary);
+        final chunk = payload.glossary.sublist(start, end);
+        onProgress?.call(
+          UploadProgress(
+            fraction: 0.80 + (0.16 * (batchIdx / glossaryBatches)),
+            stage: 'Merging Glossary Words',
+            detail:
+                'Batch ${batchIdx + 1}/$glossaryBatches ($end of $totalGlossary words)',
+          ),
         );
-      }).toList();
-      await _db.upsertWordMeaningsBatch(remoteGlossary, mergeExisting: false);
-      glossaryMergedCount = remoteGlossary.length;
+
+        final rpcEntries = chunk
+            .map(
+              (g) => {
+                'word': g.word,
+                'search_key': g.searchKey,
+                'is_phrase': g.isPhrase,
+                'related_words': g.relatedWords,
+              },
+            )
+            .toList();
+        final rpcRows = await client.rpc(
+          'upsert_word_meanings',
+          params: {'entries': rpcEntries},
+        );
+        final remoteGlossary = (rpcRows as List<dynamic>).map((raw) {
+          final map = raw as Map<String, dynamic>;
+          return WordMeaningModel(
+            id: map['id'] as String,
+            word: map['word'] as String,
+            searchKey: map['search_key'] as String,
+            isPhrase: (map['is_phrase'] as bool?) ?? false,
+            relatedWords: (map['related_words'] as List<dynamic>? ?? const [])
+                .map((e) => e.toString())
+                .toList(),
+            updatedAt: DateTime.parse(map['updated_at'] as String).toUtc(),
+            pendingSync: false,
+          );
+        }).toList();
+        await _db.upsertWordMeaningsBatch(remoteGlossary, mergeExisting: false);
+        glossaryMergedCount += remoteGlossary.length;
+      }
     }
+
+    onProgress?.call(
+      UploadProgress(
+        fraction: 1.0,
+        stage: 'Upload Complete',
+        detail:
+            'Saved ${localPages.length} pages & $glossaryMergedCount glossary words',
+      ),
+    );
 
     return ImportResult(
       pagesImported: localPages.length,
@@ -585,66 +654,6 @@ class SupabaseSyncService {
     }
   }
 
-  /// Loads an offline preview book into local SQLite so users can verify the
-  /// bilingual Urdu/Hindi fonts, themes, and 3-level offline lookup popup even
-  /// before connecting a Supabase project.
-  Future<BookModel> loadOfflineSampleBook() async {
-    const sampleBookId = offlineSampleBookId;
-    final now = DateTime.now().toUtc();
-    final payload = JsonImportValidator.validateAndParse(
-      JsonImportValidator.sampleImportJson,
-    );
-
-    await _db.upsertBooks([
-      BooksCompanion.insert(
-        id: sampleBookId,
-        ownerId: 'offline-sample',
-        titleUrdu: const Value('سردیوں کی شام (نمونہ)'),
-        titleHindi: 'सर्दियों की शाम (ऑफ़लाइन नमूना)',
-        status: const Value('published'),
-        totalPages: Value(payload.pages.length),
-        createdAt: now,
-        updatedAt: now,
-        pendingSync: const Value(true),
-      ),
-    ]);
-
-    final pages = payload.pages
-        .map(
-          (p) => BookPageModel(
-            id: _uuid.v4(),
-            bookId: sampleBookId,
-            pageNumber: p.pageNumber,
-            lines: p.lines,
-            updatedAt: now,
-            pendingSync: true,
-          ),
-        )
-        .toList();
-    await _db.upsertBookPages(
-      sampleBookId,
-      pages,
-      updateBookTotalLocally: true,
-    );
-
-    final glossaryModels = payload.glossary
-        .map(
-          (g) => WordMeaningModel(
-            id: _uuid.v4(),
-            word: g.word,
-            searchKey: g.searchKey,
-            isPhrase: g.isPhrase,
-            relatedWords: g.relatedWords,
-            updatedAt: now,
-            pendingSync: false,
-          ),
-        )
-        .toList();
-    await _db.upsertWordMeaningsBatch(glossaryModels);
-
-    return (await _db.getBookById(sampleBookId))!;
-  }
-
   SupabaseClient _requireAuthenticatedClient() {
     final client = _client;
     if (client == null) {
@@ -662,6 +671,7 @@ class SupabaseSyncService {
     return BooksCompanion.insert(
       id: map['id'] as String,
       ownerId: map['owner_id'] as String,
+      ownerName: Value(_cleanOptionalText(map['owner_name'] as String?)),
       titleUrdu: Value(map['title_urdu'] as String?),
       titleHindi: map['title_hindi'] as String,
       status: Value(map['status'] as String),
@@ -670,5 +680,24 @@ class SupabaseSyncService {
       updatedAt: DateTime.parse(map['updated_at'] as String).toUtc(),
       pendingSync: const Value(false),
     );
+  }
+
+  String? _resolveUserDisplayName(User user) {
+    final fullName = _cleanOptionalText(
+      user.userMetadata?['full_name'] as String?,
+    );
+    if (fullName != null) return fullName;
+
+    final name = _cleanOptionalText(user.userMetadata?['name'] as String?);
+    if (name != null) return name;
+
+    final emailPrefix = user.email?.split('@').first;
+    return _cleanOptionalText(emailPrefix);
+  }
+
+  String? _cleanOptionalText(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    return trimmed;
   }
 }

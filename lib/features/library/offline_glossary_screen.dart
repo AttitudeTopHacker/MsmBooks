@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
+import 'package:msm_books/core/widgets/app_error_page.dart';
 import 'package:msm_books/core/widgets/glass_card.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
 import 'package:msm_books/features/library/library_providers.dart';
@@ -24,10 +25,15 @@ class _OfflineGlossaryScreenState extends ConsumerState<OfflineGlossaryScreen> {
 
     final confirmed = await showDialog<bool>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (ctx) => AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 8),
+        contentPadding: const EdgeInsets.fromLTRB(24, 14, 24, 8),
+        actionsPadding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
         title: const Text('Add Offline Word'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+        content: SizedBox(
+          width: 420,
           child: Form(
             key: formKey,
             child: Column(
@@ -181,7 +187,7 @@ class _OfflineGlossaryScreenState extends ConsumerState<OfflineGlossaryScreen> {
                                   ),
                                 ),
                                 Text(
-                                  '$totalCount indexed words ready for 0ms offline lookup',
+                                  '$totalCount offline words • 0ms lookup',
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: palette.mutedInk,
                                   ),
@@ -226,7 +232,11 @@ class _OfflineGlossaryScreenState extends ConsumerState<OfflineGlossaryScreen> {
                     child: resultsAsync.when(
                       loading: () =>
                           const Center(child: CircularProgressIndicator()),
-                      error: (e, _) => Center(child: Text('Error: $e')),
+                      error: (e, _) => AppErrorView(
+                        error: e,
+                        onRetry: () =>
+                            ref.invalidate(glossarySearchProvider(_query)),
+                      ),
                       data: (items) {
                         if (items.isEmpty) {
                           return Center(

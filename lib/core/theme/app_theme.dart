@@ -380,11 +380,31 @@ class AppTheme {
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: const Color(0xEB101720),
+        backgroundColor: const Color(0xFF101721),
         surfaceTintColor: Colors.transparent,
+        elevation: 24,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(22),
-          side: const BorderSide(color: Color(0x29FFFFFF)),
+          side: const BorderSide(color: Color(0x33FFFFFF)),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: const Color(0xFF101822),
+        surfaceTintColor: Colors.transparent,
+        elevation: 20,
+        shadowColor: Colors.black.withValues(alpha: 0.72),
+        position: PopupMenuPosition.under,
+        menuPadding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: palette.goldAccent.withValues(alpha: 0.30),
+          ),
+        ),
+        textStyle: const TextStyle(
+          color: Color(0xFFF5F1E8),
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -408,19 +428,20 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0x12FFFFFF),
+        fillColor: const Color(0xFF161F2B),
+        labelStyle: TextStyle(color: palette.mutedInk),
         hintStyle: TextStyle(color: palette.mutedInk),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0x24FFFFFF)),
+          borderSide: const BorderSide(color: Color(0x2EFFFFFF)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0x24FFFFFF)),
+          borderSide: const BorderSide(color: Color(0x2EFFFFFF)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: palette.goldAccent, width: 1.4),
+          borderSide: BorderSide(color: palette.goldAccent, width: 1.5),
         ),
       ),
       dividerTheme: const DividerThemeData(color: Color(0x1FFFFFFF)),

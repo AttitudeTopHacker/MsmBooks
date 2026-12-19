@@ -122,14 +122,21 @@ class SupabaseAuthService {
         );
       }
 
-      final authz = await account.authorizationClient.authorizationForScopes(
-        const ['email', 'profile'],
-      );
+      String? accessToken;
+      try {
+        final authz =
+            await account.authorizationClient.authorizationForScopes(
+          const ['email', 'profile'],
+        );
+        accessToken = authz?.accessToken;
+      } catch (_) {
+        // Optional when Credential Manager ID token already verifies user claims.
+      }
 
       await client.auth.signInWithIdToken(
         provider: OAuthProvider.google,
         idToken: idToken,
-        accessToken: authz?.accessToken,
+        accessToken: accessToken,
       );
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled ||
@@ -244,11 +251,15 @@ class SupabaseAuthService {
       );
 
       if (callbackUri.queryParameters.containsKey('error')) {
+        final code = callbackUri.queryParameters['error'] ?? '';
         final description =
             callbackUri.queryParameters['error_description'] ??
-                callbackUri.queryParameters['error'] ??
-                'Authentication cancelled';
-        throw AuthException(description);
+                (code.isNotEmpty ? code : 'Authentication cancelled');
+        final combined = code.isNotEmpty &&
+                !description.toLowerCase().contains(code.toLowerCase())
+            ? '$code: $description'
+            : description;
+        throw AuthException(combined);
       }
 
       await client.auth.getSessionFromUrl(callbackUri);
