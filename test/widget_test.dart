@@ -89,7 +89,8 @@ void main() {
     await tester.tap(find.byKey(const Key('hide_hindi_switch')));
     await tester.pumpAndSettle();
     expect(find.text('ख़ामोश'), findsNothing);
-    expect(find.text('سردیوں کی ایک خاموش شام تھی۔'), findsOneWidget);
+    expect(find.textContaining('سردیوں کی ایک خاموش شام تھی۔'), findsOneWidget);
+    expect(find.text('Only Urdu (Paragraph) active'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('hide_hindi_switch')));
     await tester.pumpAndSettle();
@@ -99,6 +100,41 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Paper'));
     await tester.pumpAndSettle();
+
+    // Dismiss Reading Comfort modal to test icon-only AppBar mode switcher + paragraph views
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+
+    // Nav bar shows icon only (no 'Urdu + Hindi' text label crowding AppBar)
+    expect(find.byKey(const Key('reader_view_mode_btn')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('Urdu + Hindi'),
+      ),
+      findsNothing,
+    );
+
+    // Cycle to Only Hindi -> renders paragraph (no line cards) + active toast
+    await tester.tap(find.byKey(const Key('reader_view_mode_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Only Hindi (Paragraph) active'), findsOneWidget);
+    expect(
+      find.textContaining('सर्दियों की एक ख़ामोश शाम थी। बाहर हल्की'),
+      findsOneWidget,
+    );
+
+    // Cycle to Only Urdu -> renders Urdu paragraph + active toast
+    await tester.tap(find.byKey(const Key('reader_view_mode_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Only Urdu (Paragraph) active'), findsOneWidget);
+    expect(find.textContaining('سردیوں کی ایک خاموش شام تھی۔'), findsOneWidget);
+
+    // Cycle back to Urdu + Hindi Cards
+    await tester.tap(find.byKey(const Key('reader_view_mode_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Urdu + Hindi (Cards) active'), findsOneWidget);
+    expect(find.text('ख़ामोश'), findsOneWidget);
 
     await _disposeTreeAndDb(tester, db);
   });

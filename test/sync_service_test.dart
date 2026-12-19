@@ -164,6 +164,14 @@ void main() {
             await request.response.close();
             return;
           }
+          if (request.method == 'DELETE') {
+            final eqId = request.uri.queryParameters['id']?.substring(3);
+            remoteBooks.removeWhere((b) => b['id'] == eqId);
+            remotePages.removeWhere((p) => p['book_id'] == eqId);
+            request.response.statusCode = HttpStatus.noContent;
+            await request.response.close();
+            return;
+          }
         }
 
         if (path == '/rest/v1/pages') {
@@ -501,6 +509,34 @@ void main() {
       final lookup = await db.lookupWord3Level(currentToken: 'सलाम');
       expect(lookup.found, isTrue);
       expect(lookup.entry?.relatedWords, ['नमस्कार']);
+
+      // Verify book metadata update (updateBookMetadata -> Supabase PATCH + SQLite)
+      await sync.updateBookMetadata(
+        bookId: createdBook.id,
+        titleHindi: 'संशोधित किताब',
+        titleUrdu: 'ترمیم شدہ کتاب',
+      );
+      final updatedLocal = await db.getBookById(createdBook.id);
+      expect(updatedLocal?.titleHindi, 'संशोधित किताब');
+      expect(updatedLocal?.titleUrdu, 'ترمیم شدہ کتاب');
+
+      // Verify remote delete reconciliation removes deleted remote books while keeping offline sample book
+      remoteBooks.removeWhere((b) => b['id'] == 'remote-book-1');
+      await sync.syncBooks();
+      final afterRemoteDelete = await db.watchPublishedBooks().first;
+      expect(afterRemoteDelete.any((b) => b.id == 'remote-book-1'), isFalse);
+      expect(
+        afterRemoteDelete.any((b) => b.id == SupabaseSyncService.offlineSampleBookId),
+        isTrue,
+      );
+
+      // Verify explicit owner book deletion (deleteBook -> Supabase DELETE + local SQLite + metadata cleanup)
+      await sync.deleteBook(createdBook.id);
+      expect(await db.getBookById(createdBook.id), isNull);
+      expect(
+        await db.getSyncMetadata('book_pages_sync_${createdBook.id}'),
+        isNull,
+      );
     });
   });
 }

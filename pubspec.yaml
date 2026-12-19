@@ -2,7 +2,7 @@ name: msm_books
 description: "MsmBooks - Offline-first Urdu-to-Hindi Transliteration Book Reader & Builder"
 publish_to: 'none'
 
-version: 1.0.10+11
+version: 1.0.11+12
 
 environment:
   sdk: ^3.13.7

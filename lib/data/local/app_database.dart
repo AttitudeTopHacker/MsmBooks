@@ -236,7 +236,11 @@ class AppDatabase extends _$AppDatabase {
         .map((b) => b.id)
         .toList();
     if (toDelete.isEmpty) return;
-    await (delete(books)..where((t) => t.id.isIn(toDelete))).go();
+    await transaction(() async {
+      await (delete(books)..where((t) => t.id.isIn(toDelete))).go();
+      final metaKeys = toDelete.map((id) => 'book_pages_sync_$id').toList();
+      await (delete(syncMetadata)..where((t) => t.key.isIn(metaKeys))).go();
+    });
   }
 
   Future<void> reconcileOwnerBooks(
@@ -253,11 +257,20 @@ class AppDatabase extends _$AppDatabase {
         .map((b) => b.id)
         .toList();
     if (toDelete.isEmpty) return;
-    await (delete(books)..where((t) => t.id.isIn(toDelete))).go();
+    await transaction(() async {
+      await (delete(books)..where((t) => t.id.isIn(toDelete))).go();
+      final metaKeys = toDelete.map((id) => 'book_pages_sync_$id').toList();
+      await (delete(syncMetadata)..where((t) => t.key.isIn(metaKeys))).go();
+    });
   }
 
   Future<void> deleteBookById(String bookId) async {
-    await (delete(books)..where((t) => t.id.equals(bookId))).go();
+    await transaction(() async {
+      await (delete(books)..where((t) => t.id.equals(bookId))).go();
+      await (delete(syncMetadata)
+            ..where((t) => t.key.equals('book_pages_sync_$bookId')))
+          .go();
+    });
   }
 
   // ---------------------------------------------------------------------------

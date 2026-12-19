@@ -217,11 +217,14 @@ class SupabaseSyncService {
     if (remoteTotal == null) {
       final remoteBook = await client
           .from('books')
-          .select('total_pages')
+          .select(
+            'id, owner_id, title_urdu, title_hindi, status, total_pages, created_at, updated_at',
+          )
           .eq('id', bookId)
           .maybeSingle();
       if (remoteBook != null) {
         remoteTotal = (remoteBook['total_pages'] as num).toInt();
+        await _db.upsertBooks([_bookCompanionFromMap(remoteBook)]);
       } else {
         remoteTotal = (await _db.getBookById(bookId))?.totalPages;
       }

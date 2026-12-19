@@ -117,6 +117,10 @@ class _CreatorDashboardScreenState
           titleHindi: titleHindi,
           titleUrdu: titleUrdu,
         );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Updated "$titleHindi".')),
+        );
       }
     } catch (e) {
       if (!mounted) return;
@@ -186,6 +190,10 @@ class _CreatorDashboardScreenState
     setState(() => _busy = true);
     try {
       await ref.read(syncServiceProvider).deleteBook(book.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Deleted "${book.titleHindi}".')),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -529,6 +537,22 @@ class _CreatorBookCard extends StatelessWidget {
                     size: 18,
                   ),
                   label: const Text('Read'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onEditTitle,
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Update Book'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onDelete,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                    side: BorderSide(
+                      color: theme.colorScheme.error.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: const Text('Delete Book'),
                 ),
                 OutlinedButton.icon(
                   onPressed: onTogglePublish,

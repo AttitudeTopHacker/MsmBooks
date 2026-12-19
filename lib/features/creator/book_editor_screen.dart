@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -155,6 +157,184 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
     }
   }
 
+  Future<void> _togglePublish(BookModel book) async {
+    final target = book.isPublished ? BookStatus.draft : BookStatus.published;
+    try {
+      await ref.read(syncServiceProvider).updateBookStatus(
+            bookId: book.id,
+            status: target,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            target == BookStatus.published
+                ? '"${book.titleHindi}" published!'
+                : '"${book.titleHindi}" moved to Drafts.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to update status: $e')),
+      );
+    }
+  }
+
+  Future<void> _editBookTitle(BookModel book) async {
+    final hindiController = TextEditingController(text: book.titleHindi);
+    final urduController = TextEditingController(text: book.titleUrdu ?? '');
+    final formKey = GlobalKey<FormState>();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Update Book Title'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: hindiController,
+                  autofocus: true,
+                  style: const TextStyle(
+                    fontFamily: AppConstants.hindiFontFamily,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Hindi / Display Title *',
+                  ),
+                  validator: (val) => (val == null || val.trim().isEmpty)
+                      ? 'Hindi title is required'
+                      : null,
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: urduController,
+                  textDirection: TextDirection.rtl,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontFamily: AppConstants.urduFontFamily,
+                    height: 1.8,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Urdu Title (Optional)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState?.validate() ?? false) {
+                Navigator.of(ctx).pop(true);
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    final nextHindi = hindiController.text.trim();
+    final nextUrdu = urduController.text.trim();
+    hindiController.dispose();
+    urduController.dispose();
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await ref.read(syncServiceProvider).updateBookMetadata(
+            bookId: book.id,
+            titleHindi: nextHindi,
+            titleUrdu: nextUrdu,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Updated "$nextHindi".')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Update failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteBook(BookModel book) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Book?'),
+        content: Text(
+          'Delete "${book.titleHindi}" and all ${book.totalPages} pages permanently from Supabase and local storage?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await ref.read(syncServiceProvider).deleteBook(book.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Deleted "${book.titleHindi}".')),
+      );
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Delete failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _loadPageForEdit(PageSummary summary) async {
+    final page = await ref
+        .read(appDatabaseProvider)
+        .getPageByNumber(widget.bookId, summary.pageNumber);
+    if (page == null || !mounted) return;
+    final formatted = const JsonEncoder.withIndent('  ').convert({
+      'pages': [
+        {
+          'page_number': page.pageNumber,
+          'lines': page.lines.map((l) => l.toJson()).toList(),
+        },
+      ],
+      'glossary': <Object>[],
+    });
+    _jsonController.text = formatted;
+    _validateJson();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Loaded Page ${page.pageNumber} JSON — edit lines & tap Import to update.',
+        ),
+      ),
+    );
+  }
+
   Future<void> _deletePage(PageSummary page) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -249,14 +429,7 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
             ),
           if (book != null)
             TextButton.icon(
-              onPressed: () {
-                ref.read(syncServiceProvider).updateBookStatus(
-                      bookId: book.id,
-                      status: book.isPublished
-                          ? BookStatus.draft
-                          : BookStatus.published,
-                    );
-              },
+              onPressed: () => _togglePublish(book),
               icon: Icon(
                 book.isPublished
                     ? Icons.visibility_off_outlined
@@ -276,6 +449,24 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
             },
             icon: const Icon(Icons.chrome_reader_mode_outlined),
           ),
+          if (book != null)
+            PopupMenuButton<String>(
+              tooltip: 'Book actions',
+              onSelected: (value) {
+                if (value == 'rename') _editBookTitle(book);
+                if (value == 'delete') _confirmDeleteBook(book);
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'rename',
+                  child: Text('Update Book Title'),
+                ),
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Text('Delete Book'),
+                ),
+              ],
+            ),
         ],
       ),
       body: PremiumBackdrop(
@@ -320,6 +511,7 @@ class _BookEditorScreenState extends ConsumerState<BookEditorScreen> {
                   ),
                 );
               },
+              onEditPage: _loadPageForEdit,
               onDeletePage: _deletePage,
             );
 
@@ -669,11 +861,13 @@ class _ExistingPagesPane extends StatelessWidget {
   const _ExistingPagesPane({
     required this.summariesAsync,
     required this.onOpenPage,
+    required this.onEditPage,
     required this.onDeletePage,
   });
 
   final AsyncValue<List<PageSummary>> summariesAsync;
   final void Function(int pageNumber) onOpenPage;
+  final void Function(PageSummary summary) onEditPage;
   final void Function(PageSummary summary) onDeletePage;
 
   @override
@@ -727,10 +921,20 @@ class _ExistingPagesPane extends StatelessWidget {
                 subtitle: Text(
                   'Page ${item.pageNumber} • ${item.lineCount} lines',
                 ),
-                trailing: IconButton(
-                  tooltip: 'Delete Page',
-                  onPressed: () => onDeletePage(item),
-                  icon: const Icon(Icons.delete_outline_rounded),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Load JSON to Edit Page',
+                      onPressed: () => onEditPage(item),
+                      icon: const Icon(Icons.edit_outlined),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete Page',
+                      onPressed: () => onDeletePage(item),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                    ),
+                  ],
                 ),
               ),
             );

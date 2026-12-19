@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -259,7 +260,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                             .toList(),
                         selected: {settings.viewMode},
                         onSelectionChanged: (set) {
-                          notifier.setViewMode(set.first);
+                          final nextMode = set.first;
+                          notifier.setViewMode(nextMode);
+                          _showModeToast(nextMode, currentPalette);
                         },
                       ),
                       const SizedBox(height: 16),
@@ -337,8 +340,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                         key: const Key('hide_hindi_switch'),
                         contentPadding: EdgeInsets.zero,
                         value: !settings.viewMode.showsHindi,
-                        onChanged: (hideHindi) =>
-                            notifier.setShowHindi(!hideHindi),
+                        onChanged: (hideHindi) {
+                          notifier.setShowHindi(!hideHindi);
+                          _showModeToast(
+                            hideHindi
+                                ? ReaderViewMode.urduOnly
+                                : ReaderViewMode.bilingual,
+                            currentPalette,
+                          );
+                        },
                         title: Text(
                           'Hide Hindi Transliteration',
                           style: TextStyle(
@@ -382,6 +392,56 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  IconData _iconForViewMode(ReaderViewMode mode) => switch (mode) {
+        ReaderViewMode.bilingual => Icons.translate_rounded,
+        ReaderViewMode.hindiOnly => Icons.notes_rounded,
+        ReaderViewMode.urduOnly => Icons.format_align_right_rounded,
+      };
+
+  Future<void> _cycleViewModeWithToast(ReaderColorPalette palette) async {
+    await ref.read(readerSettingsProvider.notifier).cycleViewMode();
+    if (!mounted) return;
+    _showModeToast(ref.read(readerSettingsProvider).viewMode, palette);
+  }
+
+  void _showModeToast(ReaderViewMode mode, ReaderColorPalette palette) {
+    final msg = switch (mode) {
+      ReaderViewMode.bilingual => 'Urdu + Hindi (Cards) active',
+      ReaderViewMode.hindiOnly => 'Only Hindi (Paragraph) active',
+      ReaderViewMode.urduOnly => 'Only Urdu (Paragraph) active',
+    };
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(milliseconds: 1400),
+        margin: const EdgeInsets.fromLTRB(20, 0, 20, 76),
+        backgroundColor: palette.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: palette.accent.withValues(alpha: 0.45)),
+        ),
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(_iconForViewMode(mode), size: 18, color: palette.accent),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                msg,
+                style: TextStyle(
+                  color: palette.urduInk,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -451,22 +511,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                     onPressed: _syncBookIncremental,
                     icon: const Icon(Icons.sync_rounded),
                   ),
-                TextButton.icon(
-                  onPressed: () =>
-                      ref.read(readerSettingsProvider.notifier).cycleViewMode(),
+                IconButton(
+                  key: const Key('reader_view_mode_btn'),
+                  tooltip: 'Switch Script View (${settings.viewMode.label})',
+                  onPressed: () => _cycleViewModeWithToast(palette),
                   icon: Icon(
-                    settings.viewMode == ReaderViewMode.bilingual
-                        ? Icons.translate_rounded
-                        : Icons.text_fields_rounded,
-                    size: 18,
+                    _iconForViewMode(settings.viewMode),
                     color: palette.accent,
-                  ),
-                  label: Text(
-                    settings.viewMode.label,
-                    style: TextStyle(
-                      color: palette.accent,
-                      fontWeight: FontWeight.w600,
-                    ),
                   ),
                 ),
                 IconButton(
@@ -617,9 +668,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                                         ),
                                       ),
                                       Text(
-                                        isDesktopPlatform
-                                            ? 'Click any Hindi word for meaning • Tap here to jump page'
-                                            : 'Hold any Hindi word for meaning • Tap here to jump page',
+                                        switch (settings.viewMode) {
+                                          ReaderViewMode.urduOnly =>
+                                            'Swipe or use arrows to turn page • Tap here to jump page',
+                                          ReaderViewMode.hindiOnly =>
+                                            'Tap any Hindi word for meaning • Tap here to jump page',
+                                          ReaderViewMode.bilingual =>
+                                            isDesktopPlatform
+                                                ? 'Click any Hindi word for meaning • Tap here to jump page'
+                                                : 'Hold or tap any Hindi word for meaning • Tap here to jump page',
+                                        },
                                         style: TextStyle(
                                           color: palette.mutedInk,
                                           fontSize: 11,
@@ -807,12 +865,12 @@ class _ReaderPageView extends ConsumerWidget {
         return Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 820),
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 36),
-              itemCount: page.lines.length + 1,
-              itemBuilder: (ctx, idx) {
-                if (idx == 0) {
-                  return Padding(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 40),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
                     padding: const EdgeInsets.only(bottom: 14),
                     child: Row(
                       children: [
@@ -837,14 +895,105 @@ class _ReaderPageView extends ConsumerWidget {
                         ),
                       ],
                     ),
-                  );
-                }
+                  ),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 240),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    layoutBuilder: (currentChild, previousChildren) => Stack(
+                      alignment: Alignment.topCenter,
+                      children: [
+                        ...previousChildren,
+                        ?currentChild,
+                      ],
+                    ),
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0, 0.016),
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: child,
+                      ),
+                    ),
+                    child: _buildModeContent(
+                      context: context,
+                      ref: ref,
+                      page: page,
+                      hintKeys: hintKeys,
+                      urduFontSize: urduFontSize,
+                      hindiFontSize: hindiFontSize,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 
-                final line = page.lines[idx - 1];
-                return _BilingualLineBlock(
+  Widget _buildModeContent({
+    required BuildContext context,
+    required WidgetRef ref,
+    required BookPageModel page,
+    required Set<String> hintKeys,
+    required double urduFontSize,
+    required double hindiFontSize,
+  }) {
+    switch (settings.viewMode) {
+      case ReaderViewMode.hindiOnly:
+        return _HindiParagraphView(
+          key: const ValueKey<ReaderViewMode>(ReaderViewMode.hindiOnly),
+          lines: page.lines,
+          hindiFontSize: hindiFontSize,
+          palette: palette,
+          hasHint: (tokens, tokenIndex) =>
+              _tokenHasGlossaryHint(tokens, tokenIndex, hintKeys),
+          onWordTriggered: (tokens, tokenIndex) => _handleWordLookup(
+            context: context,
+            ref: ref,
+            tokens: tokens,
+            index: tokenIndex,
+          ),
+        );
+      case ReaderViewMode.urduOnly:
+        final urduParagraph = page.lines
+            .map((l) => l.urdu.trim())
+            .where((s) => s.isNotEmpty)
+            .join(' ');
+        return Padding(
+          key: const ValueKey<ReaderViewMode>(ReaderViewMode.urduOnly),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              style: TextStyle(
+                fontFamily: AppConstants.urduFontFamily,
+                fontSize: urduFontSize,
+                height: 2.25,
+                color: palette.urduInk,
+              ),
+              child: Text(
+                urduParagraph,
+                textAlign: TextAlign.right,
+              ),
+            ),
+          ),
+        );
+      case ReaderViewMode.bilingual:
+        return RepaintBoundary(
+          key: const ValueKey<ReaderViewMode>(ReaderViewMode.bilingual),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final line in page.lines)
+                _BilingualLineBlock(
                   line: line,
-                  showUrdu: settings.viewMode.showsUrdu,
-                  showHindi: settings.viewMode.showsHindi,
                   urduFontSize: urduFontSize,
                   hindiFontSize: hindiFontSize,
                   palette: palette,
@@ -856,12 +1005,122 @@ class _ReaderPageView extends ConsumerWidget {
                     tokens: tokens,
                     index: tokenIndex,
                   ),
-                );
-              },
-            ),
+                ),
+            ],
           ),
         );
-      },
+    }
+  }
+}
+
+class _HindiParagraphView extends StatefulWidget {
+  const _HindiParagraphView({
+    super.key,
+    required this.lines,
+    required this.hindiFontSize,
+    required this.palette,
+    required this.hasHint,
+    required this.onWordTriggered,
+  });
+
+  final List<BookLine> lines;
+  final double hindiFontSize;
+  final ReaderColorPalette palette;
+  final bool Function(List<String> tokens, int index) hasHint;
+  final void Function(List<String> tokens, int index) onWordTriggered;
+
+  @override
+  State<_HindiParagraphView> createState() => _HindiParagraphViewState();
+}
+
+class _HindiParagraphViewState extends State<_HindiParagraphView> {
+  late List<String> _tokens;
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildTokensAndRecognizers();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HindiParagraphView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lines != widget.lines) {
+      _rebuildTokensAndRecognizers();
+    }
+  }
+
+  void _disposeRecognizers() {
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  void _rebuildTokensAndRecognizers() {
+    _disposeRecognizers();
+    _tokens = [
+      for (final line in widget.lines)
+        if (line.hindi.trim().isNotEmpty)
+          ...HindiWordNormalizer.tokenizeLine(line.hindi),
+    ];
+    for (var i = 0; i < _tokens.length; i++) {
+      final index = i;
+      _recognizers.add(
+        TapGestureRecognizer()
+          ..onTap = () => widget.onWordTriggered(_tokens, index),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_tokens.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: AnimatedDefaultTextStyle(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          style: TextStyle(
+            fontFamily: AppConstants.hindiFontFamily,
+            fontSize: widget.hindiFontSize,
+            height: 1.85,
+            color: widget.palette.hindiInk,
+          ),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                for (var i = 0; i < _tokens.length; i++) ...[
+                  TextSpan(
+                    text: _tokens[i],
+                    recognizer: _recognizers[i],
+                    style: widget.hasHint(_tokens, i)
+                        ? TextStyle(
+                            decoration: TextDecoration.underline,
+                            decorationStyle: TextDecorationStyle.dotted,
+                            decorationColor: widget.palette.hintUnderline,
+                            decorationThickness: 1.6,
+                          )
+                        : null,
+                  ),
+                  if (i + 1 < _tokens.length) const TextSpan(text: ' '),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -869,8 +1128,6 @@ class _ReaderPageView extends ConsumerWidget {
 class _BilingualLineBlock extends StatelessWidget {
   const _BilingualLineBlock({
     required this.line,
-    required this.showUrdu,
-    required this.showHindi,
     required this.urduFontSize,
     required this.hindiFontSize,
     required this.palette,
@@ -879,8 +1136,6 @@ class _BilingualLineBlock extends StatelessWidget {
   });
 
   final BookLine line;
-  final bool showUrdu;
-  final bool showHindi;
   final double urduFontSize;
   final double hindiFontSize;
   final ReaderColorPalette palette;
@@ -889,9 +1144,7 @@ class _BilingualLineBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = showHindi
-        ? HindiWordNormalizer.tokenizeLine(line.hindi)
-        : const <String>[];
+    final tokens = HindiWordNormalizer.tokenizeLine(line.hindi);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -904,50 +1157,48 @@ class _BilingualLineBlock extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (showUrdu && line.urdu.trim().isNotEmpty) ...[
+          if (line.urdu.trim().isNotEmpty) ...[
             Directionality(
               textDirection: TextDirection.rtl,
-              child: Text(
-                line.urdu,
-                textAlign: TextAlign.right,
+              child: AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
                 style: TextStyle(
                   fontFamily: AppConstants.urduFontFamily,
                   fontSize: urduFontSize,
                   height: 2.05,
                   color: palette.urduInk,
                 ),
+                child: Text(
+                  line.urdu,
+                  textAlign: TextAlign.right,
+                ),
               ),
             ),
-            if (showHindi) ...[
-              const SizedBox(height: 8),
-              Divider(
-                color: palette.cardBorder.withValues(alpha: 0.7),
-                height: 1,
-              ),
-              const SizedBox(height: 10),
-            ],
+            const SizedBox(height: 8),
+            Divider(
+              color: palette.cardBorder.withValues(alpha: 0.7),
+              height: 1,
+            ),
+            const SizedBox(height: 10),
           ],
-          if (showHindi)
-            // Word-by-word interactive spans (`Wrap` + `GestureDetector`).
-            // Deliberately avoids SelectableText/SelectionArea so OS copy-paste
-            // menus never interfere with mobile long-press word lookup.
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (var i = 0; i < tokens.length; i++)
-                    _InteractiveHindiWord(
-                      token: tokens[i],
-                      fontSize: hindiFontSize,
-                      palette: palette,
-                      showDottedUnderline: hasHint(tokens, i),
-                      onLookup: () => onWordTriggered(tokens, i),
-                    ),
-                ],
-              ),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (var i = 0; i < tokens.length; i++)
+                  _InteractiveHindiWord(
+                    token: tokens[i],
+                    fontSize: hindiFontSize,
+                    palette: palette,
+                    showDottedUnderline: hasHint(tokens, i),
+                    onLookup: () => onWordTriggered(tokens, i),
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -985,11 +1236,10 @@ class _InteractiveHindiWordState extends State<_InteractiveHindiWord> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: isDesktop ? widget.onLookup : null,
+        onTap: widget.onLookup,
         onSecondaryTapUp: isDesktop ? (_) => widget.onLookup() : null,
         onLongPress: widget.onLookup,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+        child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
           decoration: BoxDecoration(
             color: _hovered
