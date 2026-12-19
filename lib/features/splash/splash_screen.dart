@@ -5,7 +5,7 @@ import 'package:msm_books/core/widgets/glass_card.dart';
 import 'package:msm_books/core/widgets/shimmer.dart';
 
 /// Emerald & Gold startup splash screen presenting the MsmBooks emblem,
-/// Urdu–Hindi subtitle, and shimmering `msm.movin 2022` organisation branding.
+/// Urdu–Hindi subtitle, and shimmering `msm.movin` organisation branding.
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
@@ -141,7 +141,9 @@ class _SplashScreenState extends State<SplashScreen>
                       const SizedBox(height: 18),
                       const OrganizationShimmerBadge(
                         text: AppConstants.organization,
-                        fontSize: 12,
+                        fontSize: 10.5,
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
                       ),
                     ],
                   ),

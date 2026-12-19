@@ -318,9 +318,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Initially hidden on mobile; search icon visible beside profile avatar
+    // Initially hidden on mobile; search icon visible beside profile avatar,
+    // and compact org shimmer stays inline on the same navbar line (no wrap).
     expect(find.byKey(const Key('mobile_search_toggle_btn')), findsOneWidget);
     expect(find.byKey(const Key('library_search_field')), findsNothing);
+    expect(
+      (tester.getCenter(find.text(AppConstants.organization)).dy -
+              tester.getCenter(find.text(AppConstants.appName)).dy)
+          .abs(),
+      lessThan(4.0),
+    );
 
     // Tap search icon -> slides open search field below navbar
     await tester.tap(find.byKey(const Key('mobile_search_toggle_btn')));

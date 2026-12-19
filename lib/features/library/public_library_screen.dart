@@ -231,26 +231,29 @@ class _PublicLibraryScreenState extends ConsumerState<PublicLibraryScreen>
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Wrap(
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    spacing: 8,
-                                    runSpacing: 4,
+                                  Row(
                                     children: [
                                       Text(
                                         AppConstants.appName,
+                                        maxLines: 1,
                                         style: theme.textTheme.titleMedium
                                             ?.copyWith(
                                           fontWeight: FontWeight.w800,
                                           letterSpacing: 0.3,
                                         ),
                                       ),
-                                      const OrganizationShimmerBadge(
-                                        fontSize: 10.5,
+                                      const SizedBox(width: 6),
+                                      const Flexible(
+                                        child: OrganizationShimmerBadge(
+                                          fontSize: 9.0,
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 1.5,
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 2),
                                   Text(
                                     'Books • $glossaryCount Glossary ${glossaryCount == 1 ? 'Word' : 'Words'}',
                                     maxLines: 1,

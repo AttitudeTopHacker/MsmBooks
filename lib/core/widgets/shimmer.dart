@@ -117,19 +117,21 @@ class _SlidingGradientTransform extends GradientTransform {
   }
 }
 
-/// Shimmering organisation signature badge (`msm.movin 2022`) styled in Royal
+/// Shimmering organisation signature badge (`msm.movin`) styled in Royal
 /// Emerald & Gold for headers and the splash screen.
 class OrganizationShimmerBadge extends StatelessWidget {
   const OrganizationShimmerBadge({
     super.key,
     this.text = AppConstants.organization,
-    this.fontSize = 11,
+    this.fontSize = 9.5,
     this.showBorderPill = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
   });
 
   final String text;
   final double fontSize;
   final bool showBorderPill;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
@@ -144,10 +146,10 @@ class OrganizationShimmerBadge extends StatelessWidget {
         children: [
           Icon(
             Icons.auto_awesome_rounded,
-            size: fontSize + 1.5,
+            size: fontSize + 0.5,
             color: palette.goldAccent,
           ),
-          const SizedBox(width: 5),
+          const SizedBox(width: 3.5),
           Flexible(
             child: Text(
               text,
@@ -156,7 +158,8 @@ class OrganizationShimmerBadge extends StatelessWidget {
               style: TextStyle(
                 fontSize: fontSize,
                 fontWeight: FontWeight.w700,
-                letterSpacing: 0.55,
+                letterSpacing: 0.35,
+                height: 1.15,
                 color: palette.goldAccent,
               ),
             ),
@@ -168,12 +171,12 @@ class OrganizationShimmerBadge extends StatelessWidget {
     if (!showBorderPill) return inner;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: padding,
       decoration: BoxDecoration(
-        color: palette.spineStart.withValues(alpha: 0.36),
+        color: palette.spineStart.withValues(alpha: 0.34),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: palette.goldAccent.withValues(alpha: 0.34),
+          color: palette.goldAccent.withValues(alpha: 0.32),
         ),
       ),
       child: inner,
