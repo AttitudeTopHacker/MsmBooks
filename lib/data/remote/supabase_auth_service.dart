@@ -112,9 +112,7 @@ class SupabaseAuthService {
     }
 
     try {
-      final account = await GoogleSignIn.instance.authenticate(
-        scopeHint: const ['email', 'profile'],
-      );
+      final account = await GoogleSignIn.instance.authenticate();
       final idToken = account.authentication.idToken;
       if (idToken == null || idToken.isEmpty) {
         throw const AuthException(
@@ -139,14 +137,64 @@ class SupabaseAuthService {
         accessToken: accessToken,
       );
     } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled ||
-          e.code == GoogleSignInExceptionCode.interrupted) {
-        throw StateError('Google sign-in was cancelled.');
-      }
-      throw AuthException(
-        e.description ?? 'Native Google sign-in failed (${e.code.name}).',
+      throw mapNativeGoogleSignInException(e);
+    }
+  }
+
+  /// Browser OAuth fallback for Android devices whose Google Credential
+  /// Manager rejects or cancels native sign-in, or iOS OAuth.
+  Future<void> signInWithGoogleViaBrowser() async {
+    final client = _client;
+    if (client == null || !AppConfig.isSupabaseConfigured) {
+      throw StateError(
+        'Cloud configuration is missing in this build. Pass SUPABASE_URL and SUPABASE_ANON_KEY via --dart-define-from-file.',
       );
     }
+
+    final isDesktop = !kIsWeb &&
+        (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+    if (isDesktop) {
+      await _signInDesktopLoopback(client);
+      return;
+    }
+
+    final launched = await client.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: AppConstants.mobileOAuthRedirectUri,
+      authScreenLaunchMode: LaunchMode.externalApplication,
+    );
+    if (!launched) {
+      throw StateError('Could not launch browser for Google Sign-In.');
+    }
+  }
+
+  static bool isUserCancelDescription(String? raw) {
+    final desc = raw?.trim() ?? '';
+    if (desc.isEmpty) return true;
+    final lower = desc.toLowerCase();
+    return lower.contains('activity is cancelled by the user') ||
+        lower.contains('activity is canceled by the user') ||
+        lower.contains('canceled by the user') ||
+        lower.contains('cancelled by the user') ||
+        lower.contains('canceled by user') ||
+        lower.contains('cancelled by user');
+  }
+
+  static Object mapNativeGoogleSignInException(GoogleSignInException e) {
+    final desc = e.description?.trim() ?? '';
+    if (e.code == GoogleSignInExceptionCode.canceled ||
+        e.code == GoogleSignInExceptionCode.interrupted) {
+      if (isUserCancelDescription(desc)) {
+        return StateError('Google sign-in was cancelled.');
+      }
+      return AuthException('Google Credential Manager failed: $desc');
+    }
+    final detail = desc.isNotEmpty
+        ? desc
+        : (e.details?.toString().trim().isNotEmpty == true
+            ? e.details.toString().trim()
+            : 'Native Google sign-in failed (${e.code.name}).');
+    return AuthException(detail);
   }
 
   Future<void> _signInDesktopLoopback(SupabaseClient client) async {

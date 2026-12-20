@@ -1,13 +1,17 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:msm_books/core/utils/gemini_prompt_builder.dart';
 import 'package:msm_books/core/utils/hindi_word_normalizer.dart';
 import 'package:msm_books/core/utils/json_import_validator.dart';
+import 'package:msm_books/core/widgets/app_error_page.dart';
 import 'package:msm_books/data/local/app_database.dart';
 import 'package:msm_books/data/models/book_model.dart';
 import 'package:msm_books/data/models/page_model.dart';
 import 'package:msm_books/data/models/word_meaning_model.dart';
+import 'package:msm_books/data/remote/supabase_auth_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
   group('HindiWordNormalizer', () {
@@ -275,5 +279,34 @@ void main() {
       ),
       0,
     );
+  });
+
+  group('Android Native Google Sign-In error mapping', () {
+    test('treats explicit user cancellation as StateError signInCancelled', () {
+      final mapped = SupabaseAuthService.mapNativeGoogleSignInException(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.canceled,
+          description: 'activity is cancelled by the user.',
+        ),
+      );
+      expect(mapped, isA<StateError>());
+      expect(mapped.toString(), contains('cancelled'));
+      expect(AppErrorInfo.from(mapped).kind, AppErrorKind.signInCancelled);
+      expect(AppErrorPage.shouldOpenFullPage(mapped), isFalse);
+    });
+
+    test('preserves non-user Credential Manager rejection under canceled code',
+        () {
+      final mapped = SupabaseAuthService.mapNativeGoogleSignInException(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.canceled,
+          description: '[28444] Developer console is not set up correctly.',
+        ),
+      );
+      expect(mapped, isA<AuthException>());
+      expect((mapped as AuthException).message, contains('28444'));
+      expect(AppErrorInfo.from(mapped).kind, AppErrorKind.signInFailed);
+      expect(AppErrorPage.shouldOpenFullPage(mapped), isTrue);
+    });
   });
 }

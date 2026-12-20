@@ -47,10 +47,16 @@ class AuthActionController extends StateNotifier<AsyncValue<void>> {
   final SupabaseAuthService _auth;
   final SupabaseSyncService _sync;
 
-  Future<void> signInWithGoogle() async {
+  Future<void> signInWithGoogle() =>
+      _runAuthAction(_auth.signInWithGoogle);
+
+  Future<void> signInWithGoogleBrowser() =>
+      _runAuthAction(_auth.signInWithGoogleViaBrowser);
+
+  Future<void> _runAuthAction(Future<void> Function() action) async {
     state = const AsyncLoading<void>();
     try {
-      await _auth.signInWithGoogle();
+      await action();
       try {
         await _sync.syncAll();
       } catch (_) {

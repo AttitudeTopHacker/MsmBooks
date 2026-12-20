@@ -103,19 +103,24 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release-keystore.jks
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
             python3 - <<'PY'
-          import os
+          import base64, os
+          raw = os.environ["ANDROID_KEYSTORE_BASE64"].strip()
+          with open("android/app/release-keystore.jks", "wb") as f:
+              f.write(base64.b64decode(raw))
+          store_pw = os.environ.get("ANDROID_KEYSTORE_PASSWORD") or "android"
+          key_pw = os.environ.get("ANDROID_KEY_PASSWORD") or "android"
+          key_alias = os.environ.get("ANDROID_KEY_ALIAS") or "androiddebugkey"
           with open("android/key.properties", "w") as f:
-              f.write(f"storePassword={os.environ['ANDROID_KEYSTORE_PASSWORD']}\n")
-              f.write(f"keyPassword={os.environ['ANDROID_KEY_PASSWORD']}\n")
-              f.write(f"keyAlias={os.environ['ANDROID_KEY_ALIAS']}\n")
+              f.write(f"storePassword={store_pw}\n")
+              f.write(f"keyPassword={key_pw}\n")
+              f.write(f"keyAlias={key_alias}\n")
               f.write("storeFile=app/release-keystore.jks\n")
           PY
-          elif [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
-            mkdir -p "$HOME/.android"
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
+            keytool -list -v -keystore android/app/release-keystore.jks \
+              -alias "${ANDROID_KEY_ALIAS:-androiddebugkey}" \
+              -storepass "${ANDROID_KEYSTORE_PASSWORD:-android}" | grep -E "Alias name|SHA1:"
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 is not set. Gradle will use a fresh CI debug keystore whose SHA-1 must be registered in Google Cloud Console for Android Native Google Sign-In."
           fi
@@ -139,6 +144,8 @@ jobs:
       - name: Build Android Release APK
         run: |
           ./scripts/build_android_apk.sh config/env.json
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)/apksigner" \
+            verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep -E "SHA-1|Signer"
           VERSION="${{ needs.check-release-secrets.outputs.version }}"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk "dist/msmbooks-v${VERSION}-android.apk"

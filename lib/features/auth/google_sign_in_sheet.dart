@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -5,6 +6,7 @@ import 'package:msm_books/core/config/app_config.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
 import 'package:msm_books/core/widgets/app_error_page.dart';
 import 'package:msm_books/core/widgets/glass_card.dart';
+import 'package:msm_books/data/remote/supabase_auth_service.dart';
 import 'package:msm_books/features/auth/auth_providers.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -29,6 +31,19 @@ class GoogleSignInCard extends ConsumerWidget {
     final isConfigured = AppConfig.isSupabaseConfigured;
     final theme = Theme.of(context);
     final palette = AppPalette.of(context);
+    final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+    Future<void> retryNativeSignIn() {
+      ref.read(authActionControllerProvider.notifier).clearError();
+      return ref.read(authActionControllerProvider.notifier).signInWithGoogle();
+    }
+
+    Future<void> tryBrowserSignIn() {
+      ref.read(authActionControllerProvider.notifier).clearError();
+      return ref
+          .read(authActionControllerProvider.notifier)
+          .signInWithGoogleBrowser();
+    }
 
     if (isDialog && onClose != null) {
       ref.listen(authUserProvider, (prev, next) {
@@ -50,12 +65,8 @@ class GoogleSignInCard extends ConsumerWidget {
             MaterialPageRoute<void>(
               builder: (_) => AppErrorPage(
                 error: err,
-                onSignIn: () {
-                  ref.read(authActionControllerProvider.notifier).clearError();
-                  return ref
-                      .read(authActionControllerProvider.notifier)
-                      .signInWithGoogle();
-                },
+                onSignIn: retryNativeSignIn,
+                onBrowserSignIn: isAndroid ? tryBrowserSignIn : null,
               ),
             ),
           );
@@ -167,39 +178,52 @@ class GoogleSignInCard extends ConsumerWidget {
                           ),
                         ),
                         if (actionState.error != null) ...[
-                          const SizedBox(height: 6),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton.icon(
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                foregroundColor:
-                                    theme.colorScheme.onErrorContainer,
+                          const SizedBox(height: 8),
+                          Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              if (isAndroid)
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor:
+                                        theme.colorScheme.onErrorContainer,
+                                  ),
+                                  onPressed: actionState.isLoading
+                                      ? null
+                                      : tryBrowserSignIn,
+                                  icon: const Icon(
+                                    Icons.open_in_browser_rounded,
+                                    size: 15,
+                                  ),
+                                  label: const Text(
+                                    'Try Browser Sign-In Instead',
+                                  ),
+                                ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  foregroundColor:
+                                      theme.colorScheme.onErrorContainer,
+                                ),
+                                onPressed: () {
+                                  AppErrorPage.show(
+                                    context,
+                                    error: actionState.error!,
+                                    onSignIn: retryNativeSignIn,
+                                    onBrowserSignIn:
+                                        isAndroid ? tryBrowserSignIn : null,
+                                  );
+                                },
+                                icon: const Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 15,
+                                ),
+                                label: const Text('View Error Page'),
                               ),
-                              onPressed: () {
-                                AppErrorPage.show(
-                                  context,
-                                  error: actionState.error!,
-                                  onSignIn: () {
-                                    ref
-                                        .read(
-                                          authActionControllerProvider.notifier,
-                                        )
-                                        .clearError();
-                                    return ref
-                                        .read(
-                                          authActionControllerProvider.notifier,
-                                        )
-                                        .signInWithGoogle();
-                                  },
-                                );
-                              },
-                              icon: const Icon(
-                                Icons.open_in_new_rounded,
-                                size: 15,
-                              ),
-                              label: const Text('View Error Page'),
-                            ),
+                            ],
                           ),
                         ],
                       ],
@@ -239,24 +263,16 @@ class GoogleSignInCard extends ConsumerWidget {
   }
 
   String _sanitizeAuthError(Object? error) {
-    if (error is GoogleSignInException) {
-      return switch (error.code) {
-        GoogleSignInExceptionCode.canceled ||
-        GoogleSignInExceptionCode.interrupted =>
-          'Google sign-in was cancelled.',
-        GoogleSignInExceptionCode.clientConfigurationError ||
-        GoogleSignInExceptionCode.providerConfigurationError =>
-          'Google Sign-In client configuration mismatch. Check SHA-1 and Web Client ID.',
-        _ => 'Google sign-in failed (${error.code.name}).',
-      };
-    }
-    if (error is AuthException) {
-      final cleanMsg = error.message.trim();
-      if (cleanMsg.isNotEmpty && cleanMsg.length <= 140) {
+    final normalized = error is GoogleSignInException
+        ? SupabaseAuthService.mapNativeGoogleSignInException(error)
+        : error;
+    if (normalized is AuthException) {
+      final cleanMsg = normalized.message.trim();
+      if (cleanMsg.isNotEmpty && cleanMsg.length <= 220) {
         return cleanMsg;
       }
     }
-    final msg = error?.toString() ?? 'Sign-in failed.';
+    final msg = normalized?.toString() ?? 'Sign-in failed.';
     if (msg.contains('GOOGLE_WEB_CLIENT_ID')) {
       return 'Native Google Sign-In build configuration is missing.';
     }

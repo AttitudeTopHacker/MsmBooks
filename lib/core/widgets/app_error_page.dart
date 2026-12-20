@@ -6,6 +6,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:msm_books/core/constants/app_constants.dart';
 import 'package:msm_books/core/theme/app_theme.dart';
 import 'package:msm_books/core/widgets/glass_card.dart';
+import 'package:msm_books/data/remote/supabase_auth_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 enum AppErrorKind {
@@ -148,7 +149,8 @@ class AppErrorInfo {
           technicalDetails: _sanitizeDetails(error.message),
         );
       }
-      if (msgLower.contains('cancel')) {
+      if (msgLower.contains('cancel') &&
+          !msgLower.contains('credential manager')) {
         return AppErrorInfo(
           kind: AppErrorKind.signInCancelled,
           statusLabel: 'AUTH • CANCELLED',
@@ -172,12 +174,23 @@ class AppErrorInfo {
     if (error is GoogleSignInException) {
       if (error.code == GoogleSignInExceptionCode.canceled ||
           error.code == GoogleSignInExceptionCode.interrupted) {
-        return const AppErrorInfo(
-          kind: AppErrorKind.signInCancelled,
-          statusLabel: 'AUTH • CANCELLED',
-          title: 'Google Sign-In Cancelled',
-          message: 'Google sign-in was cancelled before finishing.',
-          icon: Icons.person_off_rounded,
+        if (SupabaseAuthService.isUserCancelDescription(error.description)) {
+          return const AppErrorInfo(
+            kind: AppErrorKind.signInCancelled,
+            statusLabel: 'AUTH • CANCELLED',
+            title: 'Google Sign-In Cancelled',
+            message: 'Google sign-in was cancelled before finishing.',
+            icon: Icons.person_off_rounded,
+          );
+        }
+        return AppErrorInfo(
+          kind: AppErrorKind.signInFailed,
+          statusLabel: 'GOOGLE AUTH • REJECTED',
+          title: 'Native Google Sign-In Failed',
+          message:
+              'Android Credential Manager rejected Google Sign-In. Check app SHA-1/OAuth config or try Browser Sign-In.',
+          icon: Icons.no_accounts_rounded,
+          technicalDetails: _sanitizeDetails(error.description),
         );
       }
       if (error.code == GoogleSignInExceptionCode.clientConfigurationError ||
@@ -248,6 +261,17 @@ class AppErrorInfo {
         technicalDetails: _sanitizeDetails(raw),
       );
     }
+    if ((lower.contains('cancelled') || lower.contains('canceled')) &&
+        !lower.contains('credential manager')) {
+      return AppErrorInfo(
+        kind: AppErrorKind.signInCancelled,
+        statusLabel: 'AUTH • CANCELLED',
+        title: 'Google Sign-In Cancelled',
+        message: 'Google sign-in was cancelled before finishing.',
+        icon: Icons.person_off_rounded,
+        technicalDetails: _sanitizeDetails(raw),
+      );
+    }
     if (lower.contains('sign in') ||
         lower.contains('sign-in') ||
         lower.contains('timed out')) {
@@ -297,6 +321,7 @@ class AppErrorView extends StatelessWidget {
     required this.error,
     this.onRetry,
     this.onSignIn,
+    this.onBrowserSignIn,
     this.onContinueOffline,
     this.retryLabel = 'Retry',
   });
@@ -304,6 +329,7 @@ class AppErrorView extends StatelessWidget {
   final Object error;
   final VoidCallback? onRetry;
   final VoidCallback? onSignIn;
+  final VoidCallback? onBrowserSignIn;
   final VoidCallback? onContinueOffline;
   final String retryLabel;
 
@@ -426,6 +452,7 @@ class AppErrorView extends StatelessWidget {
               ],
               if (onRetry != null ||
                   onSignIn != null ||
+                  onBrowserSignIn != null ||
                   onContinueOffline != null) ...[
                 const SizedBox(height: 20),
                 Wrap(
@@ -444,6 +471,12 @@ class AppErrorView extends StatelessWidget {
                         onPressed: onSignIn,
                         icon: const Icon(Icons.login_rounded, size: 18),
                         label: const Text('Sign In Again'),
+                      ),
+                    if (onBrowserSignIn != null)
+                      OutlinedButton.icon(
+                        onPressed: onBrowserSignIn,
+                        icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                        label: const Text('Use Browser Sign-In'),
                       ),
                     if (onContinueOffline != null)
                       OutlinedButton.icon(
@@ -473,11 +506,13 @@ class AppErrorPage extends StatelessWidget {
     required this.error,
     this.onRetry,
     this.onSignIn,
+    this.onBrowserSignIn,
   });
 
   final Object error;
   final Future<void> Function()? onRetry;
   final Future<void> Function()? onSignIn;
+  final Future<void> Function()? onBrowserSignIn;
 
   /// Returns `true` when [error] represents a server/auth/access failure that
   /// warrants presenting the dedicated full-page error screen.
@@ -493,6 +528,7 @@ class AppErrorPage extends StatelessWidget {
     required Object error,
     Future<void> Function()? onRetry,
     Future<void> Function()? onSignIn,
+    Future<void> Function()? onBrowserSignIn,
   }) {
     return Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -500,6 +536,7 @@ class AppErrorPage extends StatelessWidget {
           error: error,
           onRetry: onRetry,
           onSignIn: onSignIn,
+          onBrowserSignIn: onBrowserSignIn,
         ),
       ),
     );
@@ -557,6 +594,13 @@ class AppErrorPage extends StatelessWidget {
                         ? null
                         : () {
                             final callback = onSignIn!;
+                            Navigator.of(context).maybePop();
+                            callback();
+                          },
+                    onBrowserSignIn: onBrowserSignIn == null
+                        ? null
+                        : () {
+                            final callback = onBrowserSignIn!;
                             Navigator.of(context).maybePop();
                             callback();
                           },

@@ -484,4 +484,24 @@ void main() {
     expect(find.text('Authorization Denied'), findsOneWidget);
     expect(find.text('Sign In Again'), findsOneWidget);
   });
+
+  testWidgets('AppErrorPage renders Use Browser Sign-In fallback button when provided',
+      (tester) async {
+    var browserFallbackCalls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: AppErrorPage(
+          error: const AuthException('Google Credential Manager failed: [28444]'),
+          onSignIn: () async {},
+          onBrowserSignIn: () async => browserFallbackCalls++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Use Browser Sign-In'), findsOneWidget);
+    await tester.tap(find.text('Use Browser Sign-In'));
+    await tester.pumpAndSettle();
+    expect(browserFallbackCalls, 1);
+  });
 }
